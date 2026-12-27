@@ -23,7 +23,10 @@ import {
 } from '../media/styleAnalyzer.js';
 import { buildFcpxml, buildOtio } from '../media/timelineExport.js';
 import { generateTtsAudio } from '../media/tts.js';
-import { detectSubjectAnchorX, generateContactSheet } from '../media/visionEngine.js';
+import {
+  detectDynamicReframeTrack,
+  generateContactSheet,
+} from '../media/visionEngine.js';
 import { transcribeAudio, type WhisperTranscriptSegment } from '../media/whisper.js';
 import type { EventBus } from '../services/events.js';
 import { readRawSettings } from '../services/settingsStore.js';
@@ -1429,21 +1432,23 @@ export async function executeRigTool(
       const shortId = item.id.slice(0, 8);
       const sheetRel = path.posix.join('assets', `sheet-${shortId}-${Date.now()}.jpg`);
       const sheetFull = path.join(ctx.storageDir, sheetRel);
-      const [sheet, anchor] = await Promise.all([
+      const [sheet, track] = await Promise.all([
         generateContactSheet(fullPath, sheetFull, 3, 2),
-        detectSubjectAnchorX(fullPath),
+        detectDynamicReframeTrack(fullPath, 1.0),
       ]);
       return {
         ok: true,
         library_item_id: item.id,
         handle: `@${item.handle}`,
         contactSheetUrl: `/storage/${sheetRel}`,
+        contactSheetPath: sheetFull,
+        timestampsSec: sheet.timestampsSec,
         frameCount: sheet.frameCount,
         sizeBytes: sheet.sizeBytes,
-        subjectAnchorX: anchor.anchorX,
-        subjectAnchorY: anchor.anchorY,
-        confidence: anchor.confidence,
-        method: anchor.method,
+        subjectAnchorX: track.avgAnchorX,
+        isDynamicReframe: track.isDynamic,
+        keyframeCount: track.keyframes.length,
+        method: track.method,
       };
     }
 

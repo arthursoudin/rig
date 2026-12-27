@@ -17,6 +17,7 @@ export interface ByoaMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
   images?: Array<{ mimeType: string; base64: string }>;
+  videos?: Array<{ mimeType: string; base64: string }>;
   toolCalls?: ByoaToolCall[];
   toolCallId?: string;
   toolName?: string;
@@ -827,6 +828,11 @@ async function callGemini(options: ByoaRequestOptions): Promise<ByoaResponse> {
     if (msg.images && msg.images.length > 0 && msg.role === 'user') {
       for (const img of msg.images) {
         parts.push({ inlineData: { mimeType: img.mimeType, data: img.base64 } });
+      }
+    }
+    if (msg.videos && msg.videos.length > 0 && msg.role === 'user') {
+      for (const vid of msg.videos) {
+        parts.push({ inlineData: { mimeType: vid.mimeType, data: vid.base64 } });
       }
     }
     contents.push({

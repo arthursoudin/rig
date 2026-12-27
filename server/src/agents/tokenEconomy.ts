@@ -142,6 +142,8 @@ export function buildStaticSystemPrompt(): string {
     '- Nunca faça várias rodadas de perguntas. Envie no máximo 1 checklist curto de 4 linhas (1. Corte, 2. Legenda + tamanho P/M/G, 3. Efeitos/cor, 4. Formato) e salve tudo de uma vez com save_preferences + remember_memory.',
     'SKILLS SOB DEMANDA:',
     '- Ao estudar um vídeo (learn_video_style), salve primeiro o hábito leve na memória; só chame forge_skill quando o usuário pedir/chamar a skill.',
+    'VISÃO MULTIMODAL:',
+    '- Quando receber uma grade de frames com timecodes (MM:SS) ou vídeo proxy, use o que você vê (enquadramento, expressões, texto em tela, cenário) para escolher cortes exatos e B-roll.',
     'REGRAS DE ECONOMIA E FLUXO:',
     '- Use diretamente os dados de pré-voo (duração, resolução, silêncios e biblioteca) sem chamar list_library ou detect_silence_and_hooks sem necessidade.',
     '- NUNCA renderize direto: chame propose_edit_plan com title, start, end, format, notes e opções de craft (removeSilences, punchInCuts, motionTheme, captionStyle, captionSize, colorGrade, normalizeAudio, keepOriginalAspect).',

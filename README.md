@@ -38,6 +38,10 @@ Consulte a especificação completa em [docs/CONTEXTO_RIG.md](docs/CONTEXTO_RIG.
   - **Cortar pelo Texto + Detector de Bad Takes/Muletas:** Modal clicável para riscar trechos, marcar retakes/muletas PT-BR/EN em 1 clique e renderizar ou baixar FCPXML (funciona com Whisper ou em modo offline por VAD de áudio com 0 tokens).
   - **Auto-Reframe, Contact Sheet 3×2 & Voz de Estúdio:** Detecção horizontal de foco (`visionEngine.ts` / Pillow YCbCr + movimento) para `16:9` → `9:16`, grade 3×2 multimodal (`inspect_video_frames`), limpeza de voz (`highpass` + `afftdn` + compressor antes do `loudnorm`), **Overlays PNG comerciais 2×** (`commercialOverlay.ts` com fallback `.ass`) e busca/importação de **B-Roll** (biblioteca local ou API Pexels opcional).
   - **Zero Atrito & Higiene:** `LICENSE` MIT, `Dockerfile` + `docker-compose.yml`, script de diagnóstico `npm run setup` (`scripts/setup.mjs`) e limpeza automática (GC) de frames temporários `storage/assets/live-*`.
+- [x] **Visão Real Multimodal & Auto-Reframe Dinâmico (Fase 10):**
+  - **Grades com Timecode Injetadas no Orquestrador:** Gera contact sheets `3×2` (`balanced`) ou `4×3` (`quality`) com selos `MM:SS` queimados e envia os pixels reais (`base64`) para Claude, Gemini e OpenAI tanto no pré-voo quanto ao chamar `inspect_video_frames`.
+  - **Modo "Assistir Vídeo" (Gemini API):** Transcodifica proxy leve `360p` / `2 fps` (`generateVideoProxy`) para o Gemini assistir a gestos, ritmo e reações com baixo consumo.
+  - **Auto-Reframe Dinâmico por Trecho:** `detectDynamicReframeTrack` calcula keyframes por segundo (OpenCV Haar quando instalado ou saliência Pillow suavizada por EMA) e gera pan horizontal suave em `9:16` / `1:1` via expressão FFmpeg (`buildDynamicCropXExpr`).
 
 ## Estrutura do Monorepo
 

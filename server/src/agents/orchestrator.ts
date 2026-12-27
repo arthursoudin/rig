@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { isFfmpegAvailable, probeMedia } from '../media/ffmpeg.js';
 import type { RenderQueueWorker } from '../media/queueWorker.js';
@@ -11,6 +14,7 @@ import {
   preferencesToPreset,
   stripPresetTag,
 } from '../media/styleAnalyzer.js';
+import { generateContactSheet, generateVideoProxy } from '../media/visionEngine.js';
 import type {
   CaptionSize,
   CaptionStyle,
@@ -895,6 +899,119 @@ export class AgentOrchestrator {
         historyRows.reverse();
 
         const staticPrefix = buildStaticSystemPrompt();
+        let visionNote = '';
+        let attachedImages: Array<{ mimeType: string; base64: string }> | undefined;
+        let attachedVideos: Array<{ mimeType: string; base64: string }> | undefined;
+        const tempVisionFiles: string[] = [];
+
+        const visualIntent =
+          /(olh|ver|assist|visual|cena|enquadr|b-?roll|reframe|rosto|frame|hook|analis|rea[cç][aã]o|timing)/i.test(
+            trimmed
+          );
+        const shouldAttachVision =
+          Boolean(targetVideo?.file_path) &&
+          hasFfmpeg &&
+          (economyMode !== 'ultra_eco' || visualIntent);
+
+        if (shouldAttachVision && targetVideo?.file_path) {
+          const fullVideoPath = resolveSafeStoragePath(this.storageDir, targetVideo.file_path);
+          if (fullVideoPath && fs.existsSync(fullVideoPath)) {
+            const wantsGeminiVideo =
+              modelSelection.provider === 'gemini' &&
+              modelSelection.authMode === 'api_key' &&
+              (economyMode === 'quality' ||
+                /(assist|ver o v[ií]deo|rea[cç][aã]o|timing)/i.test(trimmed));
+
+            if (wantsGeminiVideo) {
+              try {
+                pushTask({
+                  id: 't-vision',
+                  label: 'vision_gemini_video',
+                  status: 'running',
+                  detail: '360p 2fps',
+                });
+                const proxyPath = path.join(
+                  os.tmpdir(),
+                  `rig-vproxy-${crypto.randomUUID()}.mp4`
+                );
+                tempVisionFiles.push(proxyPath);
+                const proxy = await generateVideoProxy(fullVideoPath, proxyPath, 90);
+                if (proxy.sizeBytes > 0 && proxy.sizeBytes <= 12 * 1024 * 1024) {
+                  attachedVideos = [
+                    {
+                      mimeType: 'video/mp4',
+                      base64: fs.readFileSync(proxyPath).toString('base64'),
+                    },
+                  ];
+                  visionNote = `VISÃO ATIVA: proxy de vídeo 360p/2fps (${proxy.durationSec}s) anexado à mensagem do usuário.`;
+                  pushTask({
+                    id: 't-vision',
+                    label: 'vision_gemini_video',
+                    status: 'completed',
+                    detail: `${proxy.durationSec}s • ${Math.round(proxy.sizeBytes / 1024)} KB`,
+                  });
+                } else {
+                  pushTask({
+                    id: 't-vision',
+                    label: 'vision_gemini_video',
+                    status: 'failed',
+                    detail: 'proxy acima do limite',
+                  });
+                }
+              } catch {
+                pushTask({
+                  id: 't-vision',
+                  label: 'vision_gemini_video',
+                  status: 'failed',
+                  detail: 'fallback texto',
+                });
+              }
+            }
+
+            if (!attachedVideos && !attachedImages) {
+              try {
+                const cols = economyMode === 'quality' ? 4 : 3;
+                const rows = economyMode === 'quality' ? 3 : 2;
+                pushTask({
+                  id: 't-vision',
+                  label: 'vision_contact_sheet',
+                  status: 'running',
+                  detail: `${cols}x${rows} c/ timecode`,
+                });
+                const sheetPath = path.join(
+                  os.tmpdir(),
+                  `rig-csheet-${crypto.randomUUID()}.jpg`
+                );
+                tempVisionFiles.push(sheetPath);
+                const sheet = await generateContactSheet(fullVideoPath, sheetPath, cols, rows);
+                if (sheet.sizeBytes > 0 && sheet.sizeBytes <= 500 * 1024) {
+                  attachedImages = [
+                    {
+                      mimeType: 'image/jpeg',
+                      base64: fs.readFileSync(sheetPath).toString('base64'),
+                    },
+                  ];
+                  const tcList = sheet.timestampsSec.map((s) => `${Math.round(s)}s`).join(', ');
+                  visionNote = `VISÃO ATIVA: grade ${cols}x${rows} com timecodes anexada (${tcList}).`;
+                  pushTask({
+                    id: 't-vision',
+                    label: 'vision_contact_sheet',
+                    status: 'completed',
+                    detail: `${sheet.frameCount} quadros c/ timecode`,
+                  });
+                }
+              } catch {
+                pushTask({
+                  id: 't-vision',
+                  label: 'vision_contact_sheet',
+                  status: 'failed',
+                  detail: 'indisponível',
+                });
+              }
+            }
+          }
+        }
+
         const dynamicContext = buildDynamicTurnContext({
           engine: conversation.engine,
           submode: conversation.submode,
@@ -906,7 +1023,7 @@ export class AgentOrchestrator {
           workflowSummary: workflow
             ? `${workflow.slash_command} (${workflow.name}): ${workflow.steps_json}`
             : null,
-          preflightSummary,
+          preflightSummary: [preflightSummary, visionNote].filter(Boolean).join(' | ') || null,
           externalMcpToolNames: externalMcp.definitions.map((d) => d.name),
         });
 
@@ -922,109 +1039,162 @@ export class AgentOrchestrator {
           })),
         ];
 
-        for (let iter = 0; iter < profile.maxIterations; iter += 1) {
-          if (controller.signal.aborted) {
-            throw Object.assign(new Error('Execução cancelada.'), { name: 'AbortError' });
+        if (attachedImages || attachedVideos) {
+          for (let i = chatMessages.length - 1; i >= 0; i -= 1) {
+            if (chatMessages[i].role === 'user') {
+              if (attachedImages) chatMessages[i].images = attachedImages;
+              if (attachedVideos) chatMessages[i].videos = attachedVideos;
+              break;
+            }
           }
+        }
 
-          const response = await sendByoaChat({
-            provider: modelSelection.provider,
-            authMode: modelSelection.authMode,
-            model: modelSelection.model,
-            apiKey: modelSelection.apiKey,
-            baseUrl: modelSelection.baseUrl,
-            cliCommand: modelSelection.cliCommand,
-            maxTokens: profile.maxTokens,
-            staticSystemPrefix: staticPrefix,
-            messages: chatMessages,
-            tools: prunedTools,
-            signal: controller.signal,
-          });
+        try {
+          for (let iter = 0; iter < profile.maxIterations; iter += 1) {
+            if (controller.signal.aborted) {
+              throw Object.assign(new Error('Execução cancelada.'), { name: 'AbortError' });
+            }
 
-          usageAcc.llmCalls += 1;
-          if (response.usage) {
-            usageAcc.inputTokens += response.usage.inputTokens;
-            usageAcc.outputTokens += response.usage.outputTokens;
-            usageAcc.cachedTokens += response.usage.cachedTokens;
-            if (response.usage.estimated) usageAcc.estimated = true;
-          }
-
-          if (response.toolCalls.length === 0) {
-            finalContent = response.content.trim();
-            break;
-          }
-
-          chatMessages.push({
-            role: 'assistant',
-            content: response.content,
-            toolCalls: response.toolCalls,
-          });
-
-          for (const tc of response.toolCalls) {
-            const taskId = `tool-${tc.id}`;
-            pushTask({
-              id: taskId,
-              label: tc.name,
-              status: 'running',
+            const response = await sendByoaChat({
+              provider: modelSelection.provider,
+              authMode: modelSelection.authMode,
+              model: modelSelection.model,
+              apiKey: modelSelection.apiKey,
+              baseUrl: modelSelection.baseUrl,
+              cliCommand: modelSelection.cliCommand,
+              maxTokens: profile.maxTokens,
+              staticSystemPrefix: staticPrefix,
+              messages: chatMessages,
+              tools: prunedTools,
+              signal: controller.signal,
             });
 
-            let result: Record<string, unknown>;
-            const extRoute = externalMcp.routes.get(tc.name);
-            if (extRoute) {
-              try {
-                result = await callMcpTool(
-                  extRoute.server,
-                  extRoute.originalName,
-                  tc.arguments,
-                  controller.signal
-                );
-              } catch (err) {
-                result = {
-                  ok: false,
-                  error: err instanceof Error ? err.message : 'Erro ao chamar tool MCP externa.',
-                };
+            usageAcc.llmCalls += 1;
+            if (response.usage) {
+              usageAcc.inputTokens += response.usage.inputTokens;
+              usageAcc.outputTokens += response.usage.outputTokens;
+              usageAcc.cachedTokens += response.usage.cachedTokens;
+              if (response.usage.estimated) usageAcc.estimated = true;
+            }
+
+            if (response.toolCalls.length === 0) {
+              finalContent = response.content.trim();
+              break;
+            }
+
+            chatMessages.push({
+              role: 'assistant',
+              content: response.content,
+              toolCalls: response.toolCalls,
+            });
+
+            const pendingVisionImages: Array<{ mimeType: string; base64: string }> = [];
+
+            for (const tc of response.toolCalls) {
+              const taskId = `tool-${tc.id}`;
+              pushTask({
+                id: taskId,
+                label: tc.name,
+                status: 'running',
+              });
+
+              let result: Record<string, unknown>;
+              const extRoute = externalMcp.routes.get(tc.name);
+              if (extRoute) {
+                try {
+                  result = await callMcpTool(
+                    extRoute.server,
+                    extRoute.originalName,
+                    tc.arguments,
+                    controller.signal
+                  );
+                } catch (err) {
+                  result = {
+                    ok: false,
+                    error: err instanceof Error ? err.message : 'Erro ao chamar tool MCP externa.',
+                  };
+                }
+              } else {
+                result = await executeRigTool(tc.name, tc.arguments, {
+                  db: this.db,
+                  storageDir: this.storageDir,
+                  events: this.events,
+                  engine: conversation.engine,
+                  conversationId: conversation.id,
+                  allowRender: false, // Hard Plan Gate during chat turns
+                  signal: controller.signal,
+                  onPlanProposed: (plan) => {
+                    proposedPlan = mergeSkillPresetIntoPlan(plan, activeSkillPreset);
+                  },
+                  onJobEnqueued: () => {
+                    this.queueWorker?.wake();
+                  },
+                });
               }
-            } else {
-              result = await executeRigTool(tc.name, tc.arguments, {
-                db: this.db,
-                storageDir: this.storageDir,
-                events: this.events,
-                engine: conversation.engine,
-                conversationId: conversation.id,
-                allowRender: false, // Hard Plan Gate during chat turns
-                signal: controller.signal,
-                onPlanProposed: (plan) => {
-                  proposedPlan = mergeSkillPresetIntoPlan(plan, activeSkillPreset);
-                },
-                onJobEnqueued: () => {
-                  this.queueWorker?.wake();
-                },
+
+              // Capture real contact sheet pixels from inspect_video_frames without leaking internal path
+              if (
+                tc.name === 'inspect_video_frames' &&
+                result.ok === true &&
+                typeof result.contactSheetPath === 'string'
+              ) {
+                const sheetAbs = result.contactSheetPath;
+                delete result.contactSheetPath;
+                try {
+                  if (fs.existsSync(sheetAbs) && fs.statSync(sheetAbs).size <= 500 * 1024) {
+                    pendingVisionImages.push({
+                      mimeType: 'image/jpeg',
+                      base64: fs.readFileSync(sheetAbs).toString('base64'),
+                    });
+                  }
+                } catch {
+                  // Ignore read errors
+                }
+              }
+
+              const failed = result.ok === false;
+              pushTask({
+                id: taskId,
+                label: tc.name,
+                status: failed ? 'failed' : 'completed',
+                detail: result.blocked
+                  ? 'aguardando aprovação'
+                  : failed
+                    ? String(result.error || 'erro').slice(0, 48)
+                    : 'OK',
+              });
+
+              const compacted = compactToolResult(tc.name, result, economyMode);
+              chatMessages.push({
+                role: 'tool',
+                toolCallId: tc.id,
+                toolName: tc.name,
+                content: JSON.stringify(compacted),
               });
             }
 
-            const failed = result.ok === false;
-            pushTask({
-              id: taskId,
-              label: tc.name,
-              status: failed ? 'failed' : 'completed',
-              detail: result.blocked
-                ? 'aguardando aprovação'
-                : failed
-                  ? String(result.error || 'erro').slice(0, 48)
-                  : 'OK',
-            });
+            if (pendingVisionImages.length > 0) {
+              chatMessages.push({
+                role: 'user',
+                content:
+                  'Grade de frames com timecodes do vídeo inspecionado (use o que você vê para propor os cortes):',
+                images: pendingVisionImages,
+              });
+            }
 
-            const compacted = compactToolResult(tc.name, result, economyMode);
-            chatMessages.push({
-              role: 'tool',
-              toolCallId: tc.id,
-              toolName: tc.name,
-              content: JSON.stringify(compacted),
-            });
+            if (response.content.trim()) {
+              finalContent = response.content.trim();
+            }
           }
-
-          if (response.content.trim()) {
-            finalContent = response.content.trim();
+        } finally {
+          for (const fp of tempVisionFiles) {
+            if (fs.existsSync(fp)) {
+              try {
+                fs.unlinkSync(fp);
+              } catch {
+                // Ignore temp vision cleanup failure
+              }
+            }
           }
         }
 

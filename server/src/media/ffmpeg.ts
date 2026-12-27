@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { CameraMove, ColorGradePreset, FlowTransition, RenderQualityPreset } from '../types.js';
-import { detectSubjectAnchorX } from './visionEngine.js';
+import {
+  buildDynamicCropXExpr,
+  detectDynamicReframeTrack,
+} from './visionEngine.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -60,6 +63,7 @@ export interface FfmpegRenderOptions {
   voiceEnhance?: boolean;
   autoReframe?: boolean;
   reframeAnchorX?: number;
+  reframeCropXExpr?: string;
   progressBar?: boolean;
   accentHex?: string;
   renderQuality?: RenderQualityPreset;
@@ -581,7 +585,8 @@ export async function detectSilences(
 function getAspectDimensions(
   ratio: '9:16' | '16:9' | '1:1',
   quality: RenderQualityPreset = 'standard',
-  anchorX = 0.5
+  anchorX = 0.5,
+  dynamicCropXExpr?: string
 ): {
   width: number;
   height: number;
@@ -600,18 +605,24 @@ function getAspectDimensions(
   }
   if (ratio === '1:1') {
     const s = isDraft ? 720 : 1080;
+    const xExpr =
+      dynamicCropXExpr ??
+      `max(0,min(iw-${s},round(iw*${clampedAnchor}-${s}/2)))`;
     return {
       width: s,
       height: s,
-      vf: `scale=${s}:${s}:force_original_aspect_ratio=increase,crop=${s}:${s}:x='max(0,min(iw-${s},round(iw*${clampedAnchor}-${s}/2)))':y='(ih-${s})/2',setsar=1`,
+      vf: `scale=${s}:${s}:force_original_aspect_ratio=increase,crop=${s}:${s}:x='${xExpr}':y='(ih-${s})/2',setsar=1`,
     };
   }
   const w = isDraft ? 720 : 1080;
   const h = isDraft ? 1280 : 1920;
+  const xExpr =
+    dynamicCropXExpr ??
+    `max(0,min(iw-${w},round(iw*${clampedAnchor}-${w}/2)))`;
   return {
     width: w,
     height: h,
-    vf: `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}:x='max(0,min(iw-${w},round(iw*${clampedAnchor}-${w}/2)))':y='(ih-${h})/2',setsar=1`,
+    vf: `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}:x='${xExpr}':y='(ih-${h})/2',setsar=1`,
   };
 }
 
@@ -670,17 +681,30 @@ export async function renderClip(
     typeof options.reframeAnchorX === 'number' && Number.isFinite(options.reframeAnchorX)
       ? options.reframeAnchorX
       : 0.5;
+  let dynamicCropXExpr = options.reframeCropXExpr;
   if (
     options.autoReframe &&
     options.reframeAnchorX === undefined &&
+    !options.reframeCropXExpr &&
     !options.keepOriginalAspect &&
     ratio !== '16:9' &&
     options.inputPath
   ) {
-    const detectedAnchor = await detectSubjectAnchorX(options.inputPath);
-    resolvedAnchorX = detectedAnchor.anchorX;
+    const track = await detectDynamicReframeTrack(options.inputPath, 1.0);
+    resolvedAnchorX = track.avgAnchorX;
+    if (track.isDynamic) {
+      const targetW =
+        ratio === '1:1'
+          ? quality === 'draft'
+            ? 720
+            : 1080
+          : quality === 'draft'
+            ? 720
+            : 1080;
+      dynamicCropXExpr = buildDynamicCropXExpr(track.keyframes, targetW);
+    }
   }
-  const dim = getAspectDimensions(ratio, quality, resolvedAnchorX);
+  const dim = getAspectDimensions(ratio, quality, resolvedAnchorX, dynamicCropXExpr);
 
   let usedSubtitles = false;
   let usedMotionGraphics = false;
