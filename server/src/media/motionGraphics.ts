@@ -1,13 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { MotionGraphicOverlay, WordCaptionSegment } from '../types.js';
+import type {
+  CaptionStyle,
+  MotionGraphicOverlay,
+  MotionTheme,
+  WordCaptionSegment,
+} from '../types.js';
 
 export interface BuildMotionAssOptions {
   width: number;
   height: number;
   durationSec: number;
   accentHex?: string;
-  captionStyle?: 'editorial' | 'pop_yellow' | 'clean';
+  motionTheme?: MotionTheme;
+  captionStyle?: CaptionStyle;
   fontFamily?: string;
   overlays?: MotionGraphicOverlay[];
   captions?: WordCaptionSegment[];
@@ -44,27 +50,53 @@ function formatAssTime(sec: number): string {
 
 function escapeAssText(raw: string): string {
   return raw
+    .replace(/\{\{TITLE\}\}/g, 'RIG')
     .replace(/\r?\n/g, '\\N')
     .replace(/[{}]/g, '')
     .trim();
 }
 
 function buildRectDrawing(w: number, h: number): string {
-  const rw = Math.max(10, Math.round(w));
-  const rh = Math.max(10, Math.round(h));
+  const rw = Math.max(2, Math.round(w));
+  const rh = Math.max(2, Math.round(h));
   return `m 0 0 l ${rw} 0 ${rw} ${rh} 0 ${rh}`;
+}
+
+function buildSlashDrawing(w: number, h: number, slant = 18): string {
+  const rw = Math.max(40, Math.round(w));
+  const rh = Math.max(24, Math.round(h));
+  const s = Math.max(6, Math.min(Math.round(rh * 0.45), Math.round(slant)));
+  return `m ${s} 0 l ${rw} 0 ${rw - s} ${rh} 0 ${rh}`;
+}
+
+function buildSlashTickDrawing(h: number, slant = 18, thickness = 9): string {
+  const rh = Math.max(24, Math.round(h));
+  const s = Math.max(6, Math.min(Math.round(rh * 0.45), Math.round(slant)));
+  const t = Math.max(4, Math.round(thickness));
+  return `m ${s} 0 l ${s + t} 0 ${t} ${rh} 0 ${rh}`;
 }
 
 function buildWordEvents(
   captions: WordCaptionSegment[],
   durationSec: number,
-  captionStyle: 'editorial' | 'pop_yellow' | 'clean',
+  captionStyle: CaptionStyle,
   accentHex: string
 ): string[] {
   const events: string[] = [];
-  const highlightHex = captionStyle === 'pop_yellow' ? '#FACC15' : accentHex;
+  const highlightHex = captionStyle === 'pop_yellow' ? '#F59E0B' : accentHex;
   const highlightAss = hexToAssColor(highlightHex);
   const whiteAss = '&H00F2F2F0';
+
+  const isWhisper = captionStyle === 'whisper_clean' || captionStyle === 'clean';
+  const chunkSize = isWhisper ? 6 : captionStyle === 'kinetic_highlight' ? 4 : 3;
+  const styleName =
+    captionStyle === 'whisper_clean'
+      ? 'CaptionWhisper'
+      : captionStyle === 'kinetic_highlight'
+        ? 'CaptionKinetic'
+        : captionStyle === 'pop_yellow'
+          ? 'CaptionPop'
+          : 'CaptionEditorial';
 
   for (const seg of captions) {
     const start = Math.max(0, seg.startSec);
@@ -74,11 +106,24 @@ function buildWordEvents(
     const words = seg.text.trim().split(/\s+/).filter(Boolean);
     if (words.length === 0) continue;
 
-    // Group words into rhythmic 3-word chunks for mobile readability
-    const chunkSize = captionStyle === 'clean' ? 6 : 3;
+    if (isWhisper) {
+      const totalDur = end - start;
+      const chunkCount = Math.ceil(words.length / chunkSize);
+      const chunkDur = totalDur / chunkCount;
+      for (let c = 0; c < chunkCount; c += 1) {
+        const chunkWords = words.slice(c * chunkSize, (c + 1) * chunkSize);
+        const wStart = start + c * chunkDur;
+        const wEnd = start + (c + 1) * chunkDur;
+        const rendered = chunkWords.map((w) => escapeAssText(w)).join(' ');
+        events.push(
+          `Dialogue: 20,${formatAssTime(wStart)},${formatAssTime(wEnd)},${styleName},,0,0,0,,{\\fad(90,110)\\blur2}${rendered}`
+        );
+      }
+      continue;
+    }
+
     const totalDur = end - start;
     const wordDur = totalDur / words.length;
-
     for (let c = 0; c < words.length; c += chunkSize) {
       const chunkWords = words.slice(c, c + chunkSize);
       for (let wi = 0; wi < chunkWords.length; wi += 1) {
@@ -88,13 +133,15 @@ function buildWordEvents(
         const rendered = chunkWords
           .map((word, j) => {
             const safeWord = escapeAssText(word);
-            if (j === wi && captionStyle !== 'clean') {
-              return `{\\c${highlightAss}\\fscx110\\fscy110}${safeWord}{\\c${whiteAss}\\fscx100\\fscy100}`;
+            if (j === wi) {
+              if (captionStyle === 'kinetic_highlight') {
+                return `{\\c${highlightAss}}${safeWord}{\\c${whiteAss}}`;
+              }
+              return `{\\c${highlightAss}\\fscx104\\fscy104}${safeWord}{\\c${whiteAss}\\fscx100\\fscy100}`;
             }
             return safeWord;
           })
           .join(' ');
-        const styleName = captionStyle === 'pop_yellow' ? 'CaptionPop' : 'CaptionEditorial';
         events.push(
           `Dialogue: 20,${formatAssTime(wStart)},${formatAssTime(wEnd)},${styleName},,0,0,0,,${rendered}`
         );
@@ -110,8 +157,13 @@ function buildOverlayEvents(
   width: number,
   height: number,
   durationSec: number,
-  defaultAccentHex: string
+  defaultAccentHex: string,
+  motionTheme: MotionTheme
 ): string[] {
+  if (motionTheme === 'none' || overlays.length === 0) {
+    return [];
+  }
+
   const events: string[] = [];
   const isVertical = height > width;
 
@@ -122,86 +174,105 @@ function buildOverlayEvents(
     const t1 = formatAssTime(end);
     const accent = ov.accentHex || defaultAccentHex;
     const accentAss = hexToAssColor(accent);
-    const bgAss = hexToAssColor('#0D0E10', 30);
-    const borderAss = hexToAssColor('#2A2E35', 20);
-    const textMain = escapeAssText(ov.text.toUpperCase());
+    const slashFillAss = hexToAssColor('#0D0E10', 55);
+    const textMain = escapeAssText(ov.text);
     const textSub = ov.subtitle ? escapeAssText(ov.subtitle) : '';
 
-    if (ov.type === 'hook_banner') {
-      const boxW = Math.round(width * (isVertical ? 0.84 : 0.62));
-      const boxH = textSub ? (isVertical ? 148 : 112) : isVertical ? 104 : 84;
+    if (motionTheme === 'kinetic_type') {
+      // Zero boxes or borders: direct editorial kinetic typography with animated accent underline sweep
+      const anchorX = Math.round(width * 0.08);
+      const isBottom = ov.type === 'lower_third';
+      const anchorY = isBottom
+        ? Math.round(height * (isVertical ? 0.68 : 0.78))
+        : Math.round(height * (isVertical ? 0.19 : 0.18));
+      const lineW = Math.min(Math.round(width * 0.66), Math.max(140, textMain.length * (isVertical ? 26 : 20)));
+      const lineY = anchorY + (isVertical ? 40 : 32);
+
+      events.push(
+        `Dialogue: 12,${t0},${t1},KineticTitle,,0,0,0,,{\\an4\\pos(${anchorX},${anchorY})\\bord0\\blur5\\shad4\\fscx96\\fscy96\\t(0,220,0.4,\\fscx100\\fscy100)\\fad(160,220)}${textMain}`
+      );
+      events.push(
+        `Dialogue: 11,${t0},${t1},Shape,,0,0,0,,{\\an7\\pos(${anchorX},${lineY})\\1c${accentAss}\\bord0\\fscx0\\t(0,260,0.35,\\fscx100)\\fad(140,220)\\p1}${buildRectDrawing(lineW, 4)}{\\p0}`
+      );
+      if (textSub) {
+        events.push(
+          `Dialogue: 12,${t0},${t1},MonoKicker,,0,0,0,,{\\an4\\pos(${anchorX},${lineY + (isVertical ? 26 : 22)})\\bord0\\blur3\\shad2\\fsp2\\fad(220,220)}${textSub}`
+        );
+      }
+      continue;
+    }
+
+    if (motionTheme === 'cinema_hairline') {
+      // Zero boxes or borders: serif title + tracked monospace kicker + expanding 2px hairline
       const centerX = Math.round(width / 2);
-      const topY = isVertical ? Math.round(height * 0.14) : Math.round(height * 0.1);
-      const boxX = centerX - Math.round(boxW / 2);
+      const titleY = Math.round(height * (ov.type === 'lower_third' ? 0.72 : 0.44));
+      const ruleW = Math.min(Math.round(width * 0.48), Math.max(120, textMain.length * 18));
+      const ruleY = titleY + (isVertical ? 38 : 32);
 
-      // Background dark industrial card
       events.push(
-        `Dialogue: 10,${t0},${t1},Shape,,0,0,0,,{\\an7\\pos(${boxX},${topY})\\1c${bgAss}\\3c${borderAss}\\bord2\\fad(150,200)\\p1}${buildRectDrawing(boxW, boxH)}{\\p0}`
+        `Dialogue: 12,${t0},${t1},CinemaTitle,,0,0,0,,{\\an5\\pos(${centerX},${titleY})\\bord0\\blur4\\shad3\\t(0,280,0.4,\\blur0)\\fad(220,280)}${textMain}`
       );
-      // Left accent signal bar
       events.push(
-        `Dialogue: 11,${t0},${t1},Shape,,0,0,0,,{\\an7\\pos(${boxX},${topY})\\1c${accentAss}\\bord0\\fad(150,200)\\p1}${buildRectDrawing(14, boxH)}{\\p0}`
-      );
-      // Title text with pop-in scale
-      const titleY = textSub ? topY + Math.round(boxH * 0.36) : topY + Math.round(boxH * 0.5);
-      events.push(
-        `Dialogue: 12,${t0},${t1},HookTitle,,0,0,0,,{\\an5\\pos(${centerX + 8},${titleY})\\fscx88\\fscy88\\t(0,180,\\fscx100\\fscy100)\\fad(120,180)}${textMain}`
+        `Dialogue: 11,${t0},${t1},Shape,,0,0,0,,{\\an5\\pos(${centerX},${ruleY})\\1c${accentAss}\\bord0\\fscx0\\t(0,320,0.35,\\fscx100)\\fad(180,260)\\p1}${buildRectDrawing(ruleW, 2)}{\\p0}`
       );
       if (textSub) {
         events.push(
-          `Dialogue: 12,${t0},${t1},HookSub,,0,0,0,,{\\an5\\pos(${centerX + 8},${topY + Math.round(boxH * 0.72)})\\fad(180,180)}${textSub}`
+          `Dialogue: 12,${t0},${t1},MonoKicker,,0,0,0,,{\\an5\\pos(${centerX},${ruleY + (isVertical ? 28 : 24)})\\bord0\\shad2\\fsp3\\fad(280,260)}${textSub.toUpperCase()}`
         );
       }
-    } else if (ov.type === 'lower_third') {
-      const boxW = Math.round(width * (isVertical ? 0.76 : 0.44));
-      const boxH = textSub ? (isVertical ? 124 : 96) : isVertical ? 84 : 68;
-      const targetX = isVertical ? Math.round(width * 0.08) : Math.round(width * 0.05);
-      const startX = -boxW;
-      const posY = isVertical ? Math.round(height * 0.67) : Math.round(height * 0.78);
+      continue;
+    }
+
+    if (motionTheme === 'highlight_slash') {
+      // Chamfered parallelogram slash ribbon — no 90° rectangular blocks
+      const slant = isVertical ? 22 : 16;
+      const ribbonH = isVertical ? 76 : 58;
+      const ribbonW = Math.min(
+        Math.round(width * (isVertical ? 0.78 : 0.56)),
+        Math.max(240, textMain.length * (isVertical ? 22 : 18) + 84)
+      );
+      const posX = isVertical ? Math.round(width * 0.08) : Math.round(width * 0.06);
+      const posY =
+        ov.type === 'lower_third'
+          ? Math.round(height * (isVertical ? 0.68 : 0.78))
+          : Math.round(height * (isVertical ? 0.2 : 0.14));
 
       events.push(
-        `Dialogue: 10,${t0},${t1},Shape,,0,0,0,,{\\an7\\move(${startX},${posY},${targetX},${posY},0,220)\\1c${bgAss}\\3c${borderAss}\\bord2\\fad(100,220)\\p1}${buildRectDrawing(boxW, boxH)}{\\p0}`
+        `Dialogue: 10,${t0},${t1},Shape,,0,0,0,,{\\an7\\pos(${posX},${posY})\\1c${slashFillAss}\\bord0\\fscx92\\fscy92\\t(0,150,0.25,\\fscx100\\fscy100)\\fad(90,180)\\p1}${buildSlashDrawing(ribbonW, ribbonH, slant)}{\\p0}`
       );
       events.push(
-        `Dialogue: 11,${t0},${t1},Shape,,0,0,0,,{\\an7\\move(${startX},${posY},${targetX},${posY},0,220)\\1c${accentAss}\\bord0\\fad(100,220)\\p1}${buildRectDrawing(10, boxH)}{\\p0}`
+        `Dialogue: 11,${t0},${t1},Shape,,0,0,0,,{\\an7\\pos(${posX},${posY})\\1c${accentAss}\\bord0\\fscx92\\fscy92\\t(0,150,0.25,\\fscx100\\fscy100)\\fad(90,180)\\p1}${buildSlashTickDrawing(ribbonH, slant, 9)}{\\p0}`
       );
       events.push(
-        `Dialogue: 12,${t0},${t1},LowerTitle,,0,0,0,,{\\an4\\move(${startX + 32},${posY + (textSub ? 38 : Math.round(boxH / 2))},${targetX + 32},${posY + (textSub ? 38 : Math.round(boxH / 2))},0,220)\\fad(100,220)}${escapeAssText(ov.text)}`
+        `Dialogue: 12,${t0},${t1},SlashTitle,,0,0,0,,{\\an4\\pos(${posX + slant + 22},${posY + Math.round(ribbonH / 2)})\\bord0\\fscx92\\fscy92\\t(0,150,0.25,\\fscx100\\fscy100)\\fad(90,180)}${textMain.toUpperCase()}`
       );
       if (textSub) {
         events.push(
-          `Dialogue: 12,${t0},${t1},LowerSub,,0,0,0,,{\\an4\\move(${startX + 32},${posY + boxH - 28},${targetX + 32},${posY + boxH - 28},0,220)\\fad(120,220)}${textSub}`
+          `Dialogue: 12,${t0},${t1},MonoKicker,,0,0,0,,{\\an7\\pos(${posX + slant + 10},${posY - (isVertical ? 26 : 22)})\\bord0\\shad2\\fsp3\\fad(120,180)}${textSub.toUpperCase()}`
         );
       }
-    } else if (ov.type === 'callout_badge') {
-      const badgeW = Math.min(Math.round(width * 0.68), Math.max(220, ov.text.length * 26 + 70));
-      const badgeH = isVertical ? 68 : 54;
-      const posX = isVertical ? Math.round((width - badgeW) / 2) : width - badgeW - 60;
-      const posY = isVertical ? Math.round(height * 0.28) : 64;
+      continue;
+    }
 
-      events.push(
-        `Dialogue: 14,${t0},${t1},Shape,,0,0,0,,{\\an7\\pos(${posX},${posY})\\1c${accentAss}\\bord0\\fad(120,180)\\p1}${buildRectDrawing(badgeW, badgeH)}{\\p0}`
-      );
-      events.push(
-        `Dialogue: 15,${t0},${t1},BadgeText,,0,0,0,,{\\an5\\pos(${posX + Math.round(badgeW / 2)},${posY + Math.round(badgeH / 2)})\\fscx80\\fscy80\\t(0,160,\\fscx100\\fscy100)\\fad(100,160)}${textMain}`
-      );
-    } else if (ov.type === 'chapter_card') {
-      const barW = Math.round(width * (isVertical ? 0.8 : 0.48));
-      const barH = textSub ? 110 : 76;
-      const posX = Math.round((width - barW) / 2);
-      const posY = Math.round(height * 0.44);
+    // broadcast_lower: floating lower-left editorial nameplate with sweeping 3px accent baseline
+    const baseX = Math.round(width * 0.07);
+    const baseY = Math.round(height * (isVertical ? 0.69 : 0.79));
+    const lineW = Math.min(
+      Math.round(width * 0.54),
+      Math.max(150, textMain.length * (isVertical ? 20 : 16))
+    );
+    const lineY = baseY + (isVertical ? 24 : 20);
 
+    events.push(
+      `Dialogue: 12,${t0},${t1},BroadcastTitle,,0,0,0,,{\\an4\\pos(${baseX},${baseY})\\bord0\\blur4\\shad3\\fad(150,220)}${textMain}`
+    );
+    events.push(
+      `Dialogue: 11,${t0},${t1},Shape,,0,0,0,,{\\an7\\pos(${baseX},${lineY})\\1c${accentAss}\\bord0\\fscx0\\t(0,260,0.35,\\fscx100)\\fad(120,220)\\p1}${buildRectDrawing(lineW, 3)}{\\p0}`
+    );
+    if (textSub) {
       events.push(
-        `Dialogue: 10,${t0},${t1},Shape,,0,0,0,,{\\an7\\pos(${posX},${posY})\\1c${bgAss}\\3c${accentAss}\\bord2\\fad(180,220)\\p1}${buildRectDrawing(barW, barH)}{\\p0}`
+        `Dialogue: 12,${t0},${t1},MonoKicker,,0,0,0,,{\\an4\\pos(${baseX},${lineY + (isVertical ? 22 : 18)})\\bord0\\blur2\\shad2\\fsp2\\fad(200,220)}${textSub}`
       );
-      events.push(
-        `Dialogue: 12,${t0},${t1},HookTitle,,0,0,0,,{\\an5\\pos(${Math.round(width / 2)},${posY + (textSub ? 38 : Math.round(barH / 2))})\\fad(180,220)}${textMain}`
-      );
-      if (textSub) {
-        events.push(
-          `Dialogue: 12,${t0},${t1},HookSub,,0,0,0,,{\\an5\\pos(${Math.round(width / 2)},${posY + 76})\\fad(180,220)}${textSub}`
-        );
-      }
     }
   }
 
@@ -214,6 +285,7 @@ export function buildMotionGraphicsAss(options: BuildMotionAssOptions): string {
     height,
     durationSec,
     accentHex = '#E85D2A',
+    motionTheme = 'kinetic_type',
     captionStyle = 'editorial',
     fontFamily = 'Liberation Sans',
     overlays = [],
@@ -221,17 +293,19 @@ export function buildMotionGraphicsAss(options: BuildMotionAssOptions): string {
   } = options;
 
   const isVertical = height > width;
-  const captionMarginV = isVertical ? 320 : 88;
-  const hookSize = isVertical ? 48 : 38;
-  const hookSubSize = isVertical ? 28 : 22;
-  const lowerSize = isVertical ? 34 : 28;
-  const lowerSubSize = isVertical ? 24 : 20;
-  const badgeSize = isVertical ? 30 : 24;
-  const capEditorialSize = isVertical ? 54 : 42;
-  const capPopSize = isVertical ? 60 : 46;
+  const captionMarginV = isVertical ? 300 : 76;
+  const kineticSize = isVertical ? 54 : 44;
+  const cinemaSize = isVertical ? 52 : 42;
+  const slashSize = isVertical ? 32 : 25;
+  const broadcastSize = isVertical ? 38 : 30;
+  const kickerSize = isVertical ? 22 : 17;
+  const capWhisperSize = isVertical ? 38 : 30;
+  const capKineticSize = isVertical ? 48 : 38;
+  const capEditorialSize = isVertical ? 50 : 40;
+  const capPopSize = isVertical ? 54 : 42;
 
   const header = `[Script Info]
-Title: RIG Motion Graphics
+Title: RIG Craft Motion
 ScriptType: v4.00+
 WrapStyle: 0
 ScaledBorderAndShadow: yes
@@ -240,20 +314,22 @@ PlayResY: ${height}
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Shape,${fontFamily},20,&H0015171A,&H00000000,&H002A2E35,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
-Style: HookTitle,${fontFamily},${hookSize},&H00F2F2F0,&H00000000,&H000D0E10,&H00000000,1,0,0,0,100,100,1,0,1,2,0,5,20,20,20,1
-Style: HookSub,${fontFamily},${hookSubSize},&H00B5BAC4,&H00000000,&H000D0E10,&H00000000,0,0,0,0,100,100,0,0,1,1,0,5,20,20,20,1
-Style: LowerTitle,${fontFamily},${lowerSize},&H00F2F2F0,&H00000000,&H000D0E10,&H00000000,1,0,0,0,100,100,0,0,1,1,0,4,20,20,20,1
-Style: LowerSub,${fontFamily},${lowerSubSize},&H00A5AAB4,&H00000000,&H000D0E10,&H00000000,0,0,0,0,100,100,0,0,1,1,0,4,20,20,20,1
-Style: BadgeText,${fontFamily},${badgeSize},&H00FFFFFF,&H00000000,&H000D0E10,&H00000000,1,0,0,0,100,100,1,0,1,0,0,5,12,12,12,1
-Style: CaptionEditorial,${fontFamily},${capEditorialSize},&H00F2F2F0,&H00000000,&H000D0E10,&H800D0E10,1,0,0,0,100,100,0,0,1,4,2,2,60,60,${captionMarginV},1
-Style: CaptionPop,${fontFamily},${capPopSize},&H00FFFFFF,&H00000000,&H00000000,&H90000000,1,0,0,0,100,100,0,0,1,6,2,2,60,60,${captionMarginV},1
+Style: Shape,${fontFamily},20,&H0015171A,&H00000000,&H000D0E10,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+Style: KineticTitle,${fontFamily},${kineticSize},&H00F2F2F0,&H00000000,&H000D0E10,&H90000000,1,0,0,0,100,100,0.5,0,1,0,4,4,20,20,20,1
+Style: CinemaTitle,Liberation Serif,${cinemaSize},&H00F4F3EE,&H00000000,&H000D0E10,&H80000000,0,0,0,0,100,100,1,0,1,0,3,5,20,20,20,1
+Style: SlashTitle,Liberation Mono,${slashSize},&H00F2F2F0,&H00000000,&H000D0E10,&H00000000,1,0,0,0,100,100,2,0,1,0,0,4,16,16,16,1
+Style: BroadcastTitle,${fontFamily},${broadcastSize},&H00F2F2F0,&H00000000,&H000D0E10,&H90000000,1,0,0,0,100,100,0.3,0,1,0,3,4,20,20,20,1
+Style: MonoKicker,Liberation Mono,${kickerSize},&H00D4D8DF,&H00000000,&H000D0E10,&H90000000,0,0,0,0,100,100,2,0,1,0,2,4,20,20,20,1
+Style: CaptionWhisper,${fontFamily},${capWhisperSize},&H00F4F3EE,&H00000000,&H000D0E10,&H78000000,0,0,0,0,100,100,0.2,0,1,1,2,2,72,72,${captionMarginV},1
+Style: CaptionKinetic,${fontFamily},${capKineticSize},&H00F2F2F0,&H00000000,&H000D0E10,&H88000000,1,0,0,0,100,100,0.2,0,1,2,2,2,64,64,${captionMarginV},1
+Style: CaptionEditorial,${fontFamily},${capEditorialSize},&H00F2F2F0,&H00000000,&H000D0E10,&H800D0E10,1,0,0,0,100,100,0,0,1,2.5,2,2,60,60,${captionMarginV},1
+Style: CaptionPop,${fontFamily},${capPopSize},&H00FFFFFF,&H00000000,&H000D0E10,&H88000000,1,0,0,0,100,100,0,0,1,2.5,2,2,60,60,${captionMarginV},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`;
 
   const lines = [
-    ...buildOverlayEvents(overlays, width, height, durationSec, accentHex),
+    ...buildOverlayEvents(overlays, width, height, durationSec, accentHex, motionTheme),
     ...buildWordEvents(captions, durationSec, captionStyle, accentHex),
   ];
 

@@ -26,6 +26,12 @@ import {
   type LibraryItem,
   type Message,
   type MessageTask,
+  type MessageUsage,
+  type MotionTheme,
+  type CaptionStyle,
+  type ColorGradePreset,
+  type EditLevel,
+  type TokenEconomyMode,
   type Workflow,
 } from '../api/client';
 
@@ -37,6 +43,7 @@ interface ChatWorkspaceProps {
   libraryItems: LibraryItem[];
   workflows: Workflow[];
   selectedModel: string;
+  tokenEconomy: TokenEconomyMode;
   draftText: string;
   sending: boolean;
   streamingTasks?: MessageTask[] | null;
@@ -44,6 +51,7 @@ interface ChatWorkspaceProps {
   onSendMessage: (content: string) => Promise<void>;
   onStopGenerating: () => void;
   onChangeModel: (modelId: string) => void;
+  onChangeTokenEconomy: (mode: TokenEconomyMode) => void;
   onChangeSubmode: (submodeId: string) => void;
   onCycleSubmode: () => void;
   onRenameConversation: (title: string) => Promise<void>;
@@ -60,6 +68,60 @@ interface ChatWorkspaceProps {
   onRevisePlan: (message: Message) => Promise<void>;
   onUploadAttachment: (file: File) => Promise<void>;
   onToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
+}
+
+const EDIT_LEVEL_LABELS: Record<EditLevel, string> = {
+  minimal: 'Pouca Edição',
+  moderate: 'Moderada',
+  editorial: 'Editorial',
+  dynamic: 'Dinâmica',
+};
+
+const MOTION_THEME_ORDER: MotionTheme[] = [
+  'none',
+  'kinetic_type',
+  'cinema_hairline',
+  'highlight_slash',
+  'broadcast_lower',
+];
+
+const MOTION_THEME_LABELS: Record<MotionTheme, string> = {
+  none: 'Sem Motion',
+  kinetic_type: 'Tipografia',
+  cinema_hairline: 'Cinema',
+  highlight_slash: 'Highlight Slash',
+  broadcast_lower: 'Broadcast',
+};
+
+const COLOR_GRADE_ORDER: ColorGradePreset[] = [
+  'natural',
+  'clean_punch',
+  'film_warm',
+  'moody_cinema',
+];
+
+const COLOR_GRADE_LABELS: Record<ColorGradePreset, string> = {
+  natural: 'Natural',
+  clean_punch: 'Clean',
+  film_warm: 'Filme',
+  moody_cinema: 'Moody',
+};
+
+function formatUsagePill(usage: MessageUsage): string {
+  const secs = (Math.max(0, usage.durationMs) / 1000).toFixed(1);
+  if (usage.zeroTokenFastPath || (usage.totalTokens === 0 && usage.llmCalls === 0)) {
+    return `0 tok local • ${secs}s`;
+  }
+  const approx = usage.estimated ? '~' : '';
+  if (usage.cachedTokens > 0) {
+    const base =
+      usage.inputTokens >= usage.cachedTokens
+        ? usage.inputTokens
+        : usage.inputTokens + usage.cachedTokens;
+    const pct = Math.min(99, Math.round((usage.cachedTokens / Math.max(1, base)) * 100));
+    return `${approx}${usage.totalTokens} tok (cache ${pct}%) • ${secs}s`;
+  }
+  return `${approx}${usage.totalTokens} tok • ${secs}s`;
 }
 
 function parsePlan(plan: Message['plan']): { summary?: string; items: EditPlanItem[] } | null {
@@ -127,6 +189,7 @@ export function ChatWorkspace({
   libraryItems,
   workflows,
   selectedModel,
+  tokenEconomy,
   draftText,
   sending,
   streamingTasks,
@@ -134,6 +197,7 @@ export function ChatWorkspace({
   onSendMessage,
   onStopGenerating,
   onChangeModel,
+  onChangeTokenEconomy,
   onChangeSubmode,
   onCycleSubmode,
   onRenameConversation,
@@ -166,16 +230,27 @@ export function ChatWorkspace({
   const [dragActive, setDragActive] = useState(false);
   const dragDepthRef = useRef(0);
 
-  const skillRecipes = useMemo(
-    () =>
-      libraryItems.filter(
+  const skillRecipes = useMemo(() => {
+    const rank = (item: LibraryItem): number => {
+      if (item.handle === 'edicao_invisivel') return 0;
+      if (item.handle === 'highlight_cirurgico') return 1;
+      if (item.handle === 'vlog_cinema') return 2;
+      const lvl = item.metadata.editLevel;
+      if (lvl === 'minimal') return 3;
+      if (lvl === 'moderate') return 4;
+      if (lvl === 'editorial') return 5;
+      if (lvl === 'dynamic') return 6;
+      return 7;
+    };
+    return libraryItems
+      .filter(
         (item) =>
           item.category === 'cut_skills' ||
           item.category === 'creation_skills' ||
           item.category === 'styles'
-      ),
-    [libraryItems]
-  );
+      )
+      .sort((a, b) => rank(a) - rank(b));
+  }, [libraryItems]);
 
   useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -537,7 +612,7 @@ export function ChatWorkspace({
                   Receitas prontas (1 clique)
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {skillRecipes.slice(0, 6).map((skill) => {
+                  {skillRecipes.slice(0, 8).map((skill) => {
                     const label =
                       typeof skill.metadata.beginnerLabel === 'string' && skill.metadata.beginnerLabel
                         ? skill.metadata.beginnerLabel
@@ -546,16 +621,29 @@ export function ChatWorkspace({
                       typeof skill.metadata.description === 'string'
                         ? skill.metadata.description
                         : '';
+                    const editLevel =
+                      typeof skill.metadata.editLevel === 'string' &&
+                      skill.metadata.editLevel in EDIT_LEVEL_LABELS
+                        ? (skill.metadata.editLevel as EditLevel)
+                        : null;
                     const preset =
                       skill.metadata.preset && typeof skill.metadata.preset === 'object'
                         ? (skill.metadata.preset as Record<string, unknown>)
                         : null;
+                    const motionTheme =
+                      typeof preset?.motionTheme === 'string' ? preset.motionTheme : undefined;
                     const badges: string[] = [];
+                    if (editLevel) badges.push(EDIT_LEVEL_LABELS[editLevel]);
+                    if (motionTheme === 'none') badges.push('Natural');
+                    if (motionTheme === 'kinetic_type') badges.push('Sem Caixas');
+                    if (motionTheme === 'cinema_hairline') badges.push('Hairline');
+                    if (motionTheme === 'highlight_slash') badges.push('Slash');
+                    if (motionTheme === 'broadcast_lower') badges.push('Broadcast');
+                    if (preset?.punchInCuts) badges.push('Punch-in');
                     if (preset?.removeSilences) badges.push('Jump Cuts');
-                    if (Array.isArray(preset?.overlays) && preset.overlays.length > 0)
-                      badges.push('Motion');
                     if (preset?.dynamicCaptions) badges.push('Legendas');
-                    if (preset?.normalizeAudio) badges.push('-14 LUFS');
+                    if (preset?.colorGrade === 'film_warm') badges.push('Filme');
+                    if (preset?.colorGrade === 'moody_cinema') badges.push('Moody');
                     return (
                       <button
                         key={skill.id}
@@ -585,10 +673,14 @@ export function ChatWorkspace({
                         )}
                         {badges.length > 0 && (
                           <div className="flex flex-wrap gap-1 pt-0.5">
-                            {badges.map((b) => (
+                            {badges.slice(0, 5).map((b, bIdx) => (
                               <span
                                 key={b}
-                                className="font-mono-tech text-[9px] px-1.5 py-0.5 rounded bg-elevated border border-subtle text-sec"
+                                className={`font-mono-tech text-[9px] px-1.5 py-0.5 rounded border ${
+                                  bIdx === 0 && editLevel
+                                    ? 'bg-accent-soft border-accent/40 text-accent'
+                                    : 'bg-elevated border-subtle text-sec'
+                                }`}
                               >
                                 {b}
                               </span>
@@ -657,6 +749,18 @@ export function ChatWorkspace({
                       minute: '2-digit',
                     })}
                   </span>
+                  {!isUser && message.usage && (
+                    <span
+                      className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded border border-subtle bg-elevated text-sec"
+                      title={
+                        message.usage.zeroTokenFastPath
+                          ? 'Executado localmente sem chamar LLM (0 tokens)'
+                          : `Entrada: ${message.usage.inputTokens} • Saída: ${message.usage.outputTokens} • Cache: ${message.usage.cachedTokens} • Chamadas: ${message.usage.llmCalls}`
+                      }
+                    >
+                      {formatUsagePill(message.usage)}
+                    </span>
+                  )}
                 </div>
 
                 {/* Bubble / Block */}
@@ -799,84 +903,156 @@ export function ChatWorkspace({
                         const hasMotion = parsedPlan.items.some(
                           (it) => Array.isArray(it.overlays) && it.overlays.length > 0
                         );
-                        const toggles: Array<{
+                        const currentMotion: MotionTheme =
+                          first.motionTheme ?? (hasMotion ? 'kinetic_type' : 'none');
+                        const nextMotion =
+                          MOTION_THEME_ORDER[
+                            (MOTION_THEME_ORDER.indexOf(currentMotion) + 1) %
+                              MOTION_THEME_ORDER.length
+                          ];
+
+                        const currentGrade: ColorGradePreset = first.colorGrade ?? 'natural';
+                        const nextGrade =
+                          COLOR_GRADE_ORDER[
+                            (COLOR_GRADE_ORDER.indexOf(currentGrade) + 1) %
+                              COLOR_GRADE_ORDER.length
+                          ];
+
+                        const captionsMode: 'off' | 'clean' | 'highlight' = !first.dynamicCaptions
+                          ? 'off'
+                          : first.captionStyle === 'kinetic_highlight' ||
+                              first.captionStyle === 'pop_yellow'
+                            ? 'highlight'
+                            : 'clean';
+
+                        const captionsLabel =
+                          captionsMode === 'off'
+                            ? 'Legendas: Off'
+                            : captionsMode === 'clean'
+                              ? 'Legendas: Limpa'
+                              : 'Legendas: Destaque';
+
+                        const isDraft = first.renderQuality === 'draft';
+
+                        const chips: Array<{
                           key: string;
                           label: string;
                           active: boolean;
-                          apply: (next: boolean) => EditPlanItem[];
+                          onClick: () => EditPlanItem[];
                         }> = [
                           {
                             key: 'jump-cuts',
                             label: 'Jump Cuts',
                             active: Boolean(first.removeSilences),
-                            apply: (next) =>
+                            onClick: () =>
                               parsedPlan.items.map((it) => ({
                                 ...it,
-                                removeSilences: next,
+                                removeSilences: !first.removeSilences,
                               })),
                           },
                           {
-                            key: 'motion',
-                            label: 'Motion Graphics',
-                            active: hasMotion,
-                            apply: (next) =>
+                            key: 'punch-in',
+                            label: 'Punch-in',
+                            active: Boolean(first.punchInCuts),
+                            onClick: () =>
                               parsedPlan.items.map((it) => ({
                                 ...it,
-                                overlays: next
-                                  ? it.overlays && it.overlays.length > 0
-                                    ? it.overlays
-                                    : [
-                                        {
-                                          type: 'hook_banner',
-                                          text: it.title.slice(0, 32),
-                                          startSec: 0,
-                                          endSec: 2.8,
-                                        },
-                                      ]
-                                  : undefined,
+                                punchInCuts: !first.punchInCuts,
+                              })),
+                          },
+                          {
+                            key: 'motion-theme',
+                            label: `Motion: ${MOTION_THEME_LABELS[currentMotion]}`,
+                            active: currentMotion !== 'none',
+                            onClick: () =>
+                              parsedPlan.items.map((it) => ({
+                                ...it,
+                                motionTheme: nextMotion,
+                                overlays:
+                                  nextMotion === 'none'
+                                    ? undefined
+                                    : it.overlays && it.overlays.length > 0
+                                      ? it.overlays
+                                      : [
+                                          {
+                                            type:
+                                              nextMotion === 'highlight_slash'
+                                                ? 'callout_badge'
+                                                : 'hook_banner',
+                                            text: it.title.slice(0, 32),
+                                            startSec: 0,
+                                            endSec: 2.4,
+                                          },
+                                        ],
                               })),
                           },
                           {
                             key: 'captions',
-                            label: 'Legendas Dinâmicas',
-                            active: Boolean(first.dynamicCaptions),
-                            apply: (next) =>
-                              parsedPlan.items.map((it) => ({
+                            label: captionsLabel,
+                            active: captionsMode !== 'off',
+                            onClick: () => {
+                              if (captionsMode === 'off') {
+                                const nextStyle: CaptionStyle = 'whisper_clean';
+                                return parsedPlan.items.map((it) => ({
+                                  ...it,
+                                  dynamicCaptions: true,
+                                  captionStyle: nextStyle,
+                                }));
+                              }
+                              if (captionsMode === 'clean') {
+                                const nextStyle: CaptionStyle = 'kinetic_highlight';
+                                return parsedPlan.items.map((it) => ({
+                                  ...it,
+                                  dynamicCaptions: true,
+                                  captionStyle: nextStyle,
+                                }));
+                              }
+                              return parsedPlan.items.map((it) => ({
                                 ...it,
-                                dynamicCaptions: next,
-                                captionStyle: next ? it.captionStyle ?? 'editorial' : it.captionStyle,
-                              })),
+                                dynamicCaptions: false,
+                              }));
+                            },
                           },
                           {
-                            key: 'progress',
-                            label: 'Barra de Progresso',
-                            active: Boolean(first.progressBar),
-                            apply: (next) =>
+                            key: 'color-grade',
+                            label: `Look: ${COLOR_GRADE_LABELS[currentGrade]}`,
+                            active: currentGrade !== 'natural',
+                            onClick: () =>
                               parsedPlan.items.map((it) => ({
                                 ...it,
-                                progressBar: next,
+                                colorGrade: nextGrade,
                               })),
                           },
                           {
                             key: 'loudnorm',
                             label: 'Áudio -14 LUFS',
                             active: Boolean(first.normalizeAudio),
-                            apply: (next) =>
+                            onClick: () =>
                               parsedPlan.items.map((it) => ({
                                 ...it,
-                                normalizeAudio: next,
+                                normalizeAudio: !first.normalizeAudio,
+                              })),
+                          },
+                          {
+                            key: 'draft-720p',
+                            label: 'Rascunho 720p',
+                            active: isDraft,
+                            onClick: () =>
+                              parsedPlan.items.map((it) => ({
+                                ...it,
+                                renderQuality: isDraft ? 'standard' : 'draft',
                               })),
                           },
                         ];
 
                         return (
                           <div className="px-2.5 pb-2.5 flex flex-wrap items-center gap-1.5">
-                            {toggles.map((t) =>
+                            {chips.map((t) =>
                               message.plan_status === 'pending' ? (
                                 <button
                                   key={t.key}
                                   type="button"
-                                  onClick={() => void onUpdatePlan(message, t.apply(!t.active))}
+                                  onClick={() => void onUpdatePlan(message, t.onClick())}
                                   className={`px-2 py-1 rounded-[4px] border font-mono-tech text-[10px] cursor-pointer transition-colors ${
                                     t.active
                                       ? 'border-accent bg-accent-soft text-accent'
@@ -1163,6 +1339,18 @@ export function ChatWorkspace({
                     Modo: {sub.label}
                   </option>
                 ))}
+              </select>
+
+              <select
+                value={tokenEconomy}
+                onChange={(e) => onChangeTokenEconomy(e.target.value as TokenEconomyMode)}
+                aria-label="Modo de economia de tokens"
+                title="Controla economia de tokens, cache de prompt e atalho local 0-token"
+                className="btn-tactile !py-1 !px-2 font-mono-tech text-[11px] focus:outline-none"
+              >
+                <option value="ultra_eco">Eco ⚡</option>
+                <option value="balanced">Equilibrado</option>
+                <option value="quality">Qualidade</option>
               </select>
             </div>
 

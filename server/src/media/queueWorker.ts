@@ -5,10 +5,15 @@ import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { resolveSafeStoragePath } from '../config.js';
 import type { EventBus } from '../services/events.js';
+import { readRawSettings } from '../services/settingsStore.js';
 import type {
+  CaptionStyle,
+  ColorGradePreset,
   EngineId,
   MotionGraphicOverlay,
+  MotionTheme,
   RenderJob,
+  RenderQualityPreset,
   RenderStatus,
   ReviewStatus,
   WordCaptionSegment,
@@ -92,6 +97,7 @@ export interface RenderQueueWorkerOptions {
   storageDir: string;
   events: EventBus;
   pollIntervalMs?: number;
+  maxConcurrency?: number;
 }
 
 export class RenderQueueWorker {
@@ -99,17 +105,18 @@ export class RenderQueueWorker {
   private readonly storageDir: string;
   private readonly events: EventBus;
   private readonly pollIntervalMs: number;
+  private readonly maxConcurrency: number;
   private running = false;
-  private draining = false;
   private timer: NodeJS.Timeout | null = null;
-  private activeJobId: string | null = null;
-  private activeAbort: AbortController | null = null;
+  private activeJobs = new Map<string, AbortController>();
 
   constructor(options: RenderQueueWorkerOptions) {
     this.db = options.db;
     this.storageDir = options.storageDir;
     this.events = options.events;
     this.pollIntervalMs = options.pollIntervalMs ?? 2500;
+    this.maxConcurrency =
+      options.maxConcurrency ?? Math.min(2, Math.max(1, Math.floor(os.cpus().length / 2)));
   }
 
   start(): void {
@@ -139,7 +146,9 @@ export class RenderQueueWorker {
       clearInterval(this.timer);
       this.timer = null;
     }
-    this.activeAbort?.abort();
+    for (const controller of this.activeJobs.values()) {
+      controller.abort();
+    }
   }
 
   isRunning(): boolean {
@@ -154,9 +163,7 @@ export class RenderQueueWorker {
   }
 
   cancelJob(jobId: string): void {
-    if (this.activeJobId === jobId) {
-      this.activeAbort?.abort();
-    }
+    this.activeJobs.get(jobId)?.abort();
   }
 
   private emitJobUpdate(jobId: string): void {
@@ -299,40 +306,44 @@ export class RenderQueueWorker {
       .filter((ov) => ov.text.length > 0);
   }
 
-  private async drain(): Promise<void> {
-    if (!this.running || this.draining) return;
-    this.draining = true;
+  private drain(): void {
+    if (!this.running) return;
 
-    try {
-      while (this.running) {
-        const nextJob = this.db
-          .prepare(
-            `SELECT * FROM render_queue WHERE status = 'queued' ORDER BY created_at ASC, rowid ASC LIMIT 1`
-          )
-          .get() as QueueRow | undefined;
+    while (this.running && this.activeJobs.size < this.maxConcurrency) {
+      const nextJob = this.db
+        .prepare(
+          `SELECT * FROM render_queue WHERE status = 'queued' ORDER BY created_at ASC, rowid ASC LIMIT 1`
+        )
+        .get() as QueueRow | undefined;
 
-        if (!nextJob) break;
-        await this.processJob(nextJob);
-      }
-    } finally {
-      this.draining = false;
+      if (!nextJob) break;
+
+      const nowStart = new Date().toISOString();
+      const claimed = this.db
+        .prepare(
+          `UPDATE render_queue SET status = 'processing', progress = 5, error_message = NULL, updated_at = ?
+           WHERE id = ? AND status = 'queued'`
+        )
+        .run(nowStart, nextJob.id);
+
+      if (claimed.changes !== 1) continue;
+
+      const abort = new AbortController();
+      this.activeJobs.set(nextJob.id, abort);
+      this.emitJobUpdate(nextJob.id);
+
+      void this.processJob(nextJob, abort).finally(() => {
+        this.activeJobs.delete(nextJob.id);
+        if (this.running) {
+          setImmediate(() => this.drain());
+        }
+      });
     }
   }
 
-  private async processJob(job: QueueRow): Promise<void> {
-    const abort = new AbortController();
-    this.activeJobId = job.id;
-    this.activeAbort = abort;
-
+  private async processJob(job: QueueRow, abort: AbortController): Promise<void> {
     const params = safeJson<Record<string, unknown>>(job.params_json, {});
-    const nowStart = new Date().toISOString();
-    this.db
-      .prepare(
-        `UPDATE render_queue SET status = 'processing', progress = 5, error_message = NULL, updated_at = ?
-         WHERE id = ? AND status = 'queued'`
-      )
-      .run(nowStart, job.id);
-    this.emitJobUpdate(job.id);
+    const settings = readRawSettings(this.db);
 
     const exportsDir = path.join(this.storageDir, 'exports');
     fs.mkdirSync(exportsDir, { recursive: true });
@@ -355,22 +366,77 @@ export class RenderQueueWorker {
       const durationSec =
         typeof params.durationSec === 'number' ? params.durationSec : undefined;
       const aspectRatio = parseAspectRatio(params.format);
+      const keepOriginalAspect = params.keepOriginalAspect === true;
+
+      const rawQuality = params.renderQuality;
+      const renderQuality: RenderQualityPreset =
+        rawQuality === 'draft' || rawQuality === 'standard' || rawQuality === 'master'
+          ? rawQuality
+          : settings.render_quality;
+
+      const rawMotionTheme = params.motionTheme;
+      const validThemes = new Set<MotionTheme>([
+        'none',
+        'kinetic_type',
+        'cinema_hairline',
+        'highlight_slash',
+        'broadcast_lower',
+      ]);
+      const motionTheme: MotionTheme =
+        typeof rawMotionTheme === 'string' && validThemes.has(rawMotionTheme as MotionTheme)
+          ? (rawMotionTheme as MotionTheme)
+          : 'kinetic_type';
+
+      const rawGrade = params.colorGrade;
+      const validGrades = new Set<ColorGradePreset>([
+        'natural',
+        'clean_punch',
+        'film_warm',
+        'moody_cinema',
+      ]);
+      const colorGrade: ColorGradePreset =
+        typeof rawGrade === 'string' && validGrades.has(rawGrade as ColorGradePreset)
+          ? (rawGrade as ColorGradePreset)
+          : 'natural';
 
       let expectedDuration = durationSec ?? 4;
-      if (startSec !== undefined && endSec !== undefined && endSec > startSec) {
-        expectedDuration = endSec - startSec;
-      } else if (inputFullPath) {
+      let inputWidth: number | null = null;
+      let inputHeight: number | null = null;
+      if (inputFullPath) {
         const probe = await probeMedia(inputFullPath).catch(() => null);
-        if (probe && probe.durationSec > 0) {
-          expectedDuration = Math.max(0.5, probe.durationSec - (startSec ?? 0));
+        if (probe) {
+          inputWidth = probe.width;
+          inputHeight = probe.height;
+          if (probe.durationSec > 0 && !(startSec !== undefined && endSec !== undefined && endSec > startSec)) {
+            expectedDuration = Math.max(0.5, probe.durationSec - (startSec ?? 0));
+          }
         }
       }
+      if (startSec !== undefined && endSec !== undefined && endSec > startSec) {
+        expectedDuration = endSec - startSec;
+      }
 
-      const overlays = this.resolveOverlays(params);
+      const rawOverlays = this.resolveOverlays(params);
+      const overlays: MotionGraphicOverlay[] =
+        motionTheme === 'none'
+          ? []
+          : rawOverlays.map((ov) => ({
+              ...ov,
+              text: ov.text.replace(/\{\{TITLE\}\}/g, job.title.slice(0, 42)),
+            }));
+
       const dynamicCaptions = params.dynamicCaptions === true;
-      const captionStyle: 'editorial' | 'pop_yellow' | 'clean' =
-        params.captionStyle === 'pop_yellow' || params.captionStyle === 'clean'
-          ? params.captionStyle
+      const validCapStyles = new Set<CaptionStyle>([
+        'whisper_clean',
+        'editorial',
+        'kinetic_highlight',
+        'pop_yellow',
+        'clean',
+      ]);
+      const captionStyle: CaptionStyle =
+        typeof params.captionStyle === 'string' &&
+        validCapStyles.has(params.captionStyle as CaptionStyle)
+          ? (params.captionStyle as CaptionStyle)
           : 'editorial';
       const accentHex =
         typeof params.accentHex === 'string' && params.accentHex.trim()
@@ -378,8 +444,29 @@ export class RenderQueueWorker {
           : '#E85D2A';
       const captions = this.extractCaptionSegments(params, job, expectedDuration);
 
-      const width = aspectRatio === '16:9' ? 1920 : 1080;
-      const height = aspectRatio === '9:16' ? 1920 : 1080;
+      const isDraft = renderQuality === 'draft';
+      const width = keepOriginalAspect && inputWidth
+        ? inputWidth
+        : aspectRatio === '16:9'
+          ? isDraft
+            ? 1280
+            : 1920
+          : isDraft
+            ? 720
+            : 1080;
+      const height = keepOriginalAspect && inputHeight
+        ? inputHeight
+        : aspectRatio === '9:16'
+          ? isDraft
+            ? 1280
+            : 1920
+          : aspectRatio === '1:1'
+            ? isDraft
+              ? 720
+              : 1080
+            : isDraft
+              ? 720
+              : 1080;
 
       if (overlays.length > 0 || (dynamicCaptions && captions.length > 0)) {
         tmpAssPath = path.join(os.tmpdir(), `rig-mg-${crypto.randomUUID()}.ass`);
@@ -389,6 +476,7 @@ export class RenderQueueWorker {
             height,
             durationSec: expectedDuration,
             accentHex,
+            motionTheme,
             captionStyle,
             overlays,
             captions: dynamicCaptions ? captions : [],
@@ -421,12 +509,23 @@ export class RenderQueueWorker {
           endSec,
           durationSec,
           aspectRatio,
+          keepOriginalAspect,
           subtitlePath: tmpSrtPath,
           motionAssPath: tmpAssPath,
           removeSilences: params.removeSilences === true,
+          silenceNoiseDb:
+            typeof params.silenceNoiseDb === 'number' ? params.silenceNoiseDb : undefined,
+          minSilenceSec:
+            typeof params.minSilenceSec === 'number' ? params.minSilenceSec : undefined,
+          speechPadSec:
+            typeof params.speechPadSec === 'number' ? params.speechPadSec : undefined,
+          punchInCuts: params.punchInCuts === true,
+          colorGrade,
+          fadeInOut: params.fadeInOut === true,
           normalizeAudio: params.normalizeAudio === true,
           progressBar: params.progressBar === true,
           accentHex,
+          renderQuality,
           bgMusicPath,
           bgMusicVolume,
           voiceoverPath,
@@ -456,6 +555,10 @@ export class RenderQueueWorker {
         encoder: renderResult.encoder,
         removedSilenceCount: renderResult.removedSilenceCount,
         usedMotionGraphics: renderResult.usedMotionGraphics,
+        usedStreamCopy: renderResult.usedStreamCopy,
+        renderQuality,
+        motionTheme,
+        colorGrade,
         ...(thumbnailUrl ? { thumbnailUrl } : {}),
         ...(renderResult.warning ? { warning: renderResult.warning } : {}),
       };
@@ -497,10 +600,14 @@ export class RenderQueueWorker {
               mimeType: 'video/mp4',
               sizeBytes: renderResult.sizeBytes,
               durationSec: renderResult.durationSec,
-              format: aspectRatio,
+              format: keepOriginalAspect ? 'original' : aspectRatio,
               encoder: renderResult.encoder,
               removedSilenceCount: renderResult.removedSilenceCount,
               usedMotionGraphics: renderResult.usedMotionGraphics,
+              usedStreamCopy: renderResult.usedStreamCopy,
+              renderQuality,
+              motionTheme,
+              colorGrade,
               ...(thumbnailUrl ? { thumbnailUrl } : {}),
               renderJobId: job.id,
             }),
@@ -558,8 +665,6 @@ export class RenderQueueWorker {
           // Ignore cleanup errors
         }
       }
-      this.activeJobId = null;
-      this.activeAbort = null;
     }
   }
 }

@@ -9,13 +9,16 @@ import {
   Smartphone,
   Terminal,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import {
   rigApi,
   type ByoaAuthMode,
+  type RenderQualityPreset,
   type RigSettings,
   type SettingsPatch,
   type SystemStatusResponse,
+  type TokenEconomyMode,
 } from '../api/client';
 
 interface AgentsEnginePageProps {
@@ -644,6 +647,169 @@ export function AgentsEnginePage({
                   <Copy size={12} />
                 )}
               </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* TOKEN ECONOMY & RENDER SPEED PANEL */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-8">
+        <section className="rounded-[6px] border border-subtle bg-panel p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="font-mono-tech text-sm font-semibold uppercase tracking-wide text-main flex items-center gap-2">
+                <Zap size={14} className="text-accent" />
+                <span>Economia de Tokens &amp; Velocidade</span>
+              </h2>
+              <p className="text-xs text-sec mt-1">
+                Reduz custo de API e tempo de render sem perder qualidade editorial
+              </p>
+            </div>
+            <span className="font-mono-tech text-[10px] px-2 py-0.5 rounded border border-subtle bg-elevated text-sec">
+              Prompt Cache • Pre-Flight FFmpeg • Stream Copy • Worker Paralelo
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Token Economy Selector */}
+            <div className="space-y-2">
+              <div className="font-mono-tech text-[10px] uppercase text-mut">
+                Modo de Economia de Tokens
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(
+                  [
+                    {
+                      id: 'ultra_eco' as TokenEconomyMode,
+                      label: 'Eco ⚡',
+                      desc: 'Fast-path 0 tok em receitas/fluxos, histórico curto e poda máxima de ferramentas.',
+                    },
+                    {
+                      id: 'balanced' as TokenEconomyMode,
+                      label: 'Equilibrado',
+                      desc: 'Prompt cache + pre-flight local + poda inteligente sem perder contexto.',
+                    },
+                    {
+                      id: 'quality' as TokenEconomyMode,
+                      label: 'Qualidade',
+                      desc: 'Mais histórico e orçamento maior de saída para roteiros longos e revisões.',
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const active = settings.token_economy === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        void onPatchSettings({ token_economy: opt.id })
+                          .then(() =>
+                            onToast(`Economia: ${opt.label}`, 'info')
+                          )
+                          .catch((err) =>
+                            onToast(
+                              err instanceof Error ? err.message : 'Erro ao salvar modo.',
+                              'error'
+                            )
+                          );
+                      }}
+                      className={`text-left p-3 rounded-[5px] border cursor-pointer transition-colors space-y-1 ${
+                        active
+                          ? 'border-accent bg-accent-soft'
+                          : 'border-subtle bg-elevated hover:border-strong'
+                      }`}
+                    >
+                      <div
+                        className={`font-mono-tech text-xs font-semibold ${
+                          active ? 'text-accent' : 'text-main'
+                        }`}
+                      >
+                        {opt.label}
+                      </div>
+                      <p className="text-[11px] text-sec leading-snug">{opt.desc}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Render Quality Default Selector */}
+            <div className="space-y-2">
+              <div className="font-mono-tech text-[10px] uppercase text-mut">
+                Qualidade Padrão de Renderização (FFmpeg)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(
+                  [
+                    {
+                      id: 'draft' as RenderQualityPreset,
+                      label: 'Rascunho 720p',
+                      desc: 'Ultrafast CRF 27 • ideal para validar cortes e ritmo rapidamente.',
+                    },
+                    {
+                      id: 'standard' as RenderQualityPreset,
+                      label: 'Padrão 1080p',
+                      desc: 'Veryfast CRF 22 • stream-copy lossless quando não há filtros.',
+                    },
+                    {
+                      id: 'master' as RenderQualityPreset,
+                      label: 'Master 1080p',
+                      desc: 'Medium CRF 18 • áudio 192k para entrega final de alta fidelidade.',
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const active = settings.render_quality === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        void onPatchSettings({ render_quality: opt.id })
+                          .then(() =>
+                            onToast(`Qualidade padrão: ${opt.label}`, 'info')
+                          )
+                          .catch((err) =>
+                            onToast(
+                              err instanceof Error
+                                ? err.message
+                                : 'Erro ao salvar qualidade.',
+                              'error'
+                            )
+                          );
+                      }}
+                      className={`text-left p-3 rounded-[5px] border cursor-pointer transition-colors space-y-1 ${
+                        active
+                          ? 'border-accent bg-accent-soft'
+                          : 'border-subtle bg-elevated hover:border-strong'
+                      }`}
+                    >
+                      <div
+                        className={`font-mono-tech text-xs font-semibold ${
+                          active ? 'text-accent' : 'text-main'
+                        }`}
+                      >
+                        {opt.label}
+                      </div>
+                      <p className="text-[11px] text-sec leading-snug">{opt.desc}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-subtle grid grid-cols-1 sm:grid-cols-4 gap-2 text-[11px] text-sec">
+            <div>
+              <span className="font-mono-tech text-main">Prompt Cache:</span> prefixo estático + ferramentas em cache efêmero Anthropic.
+            </div>
+            <div>
+              <span className="font-mono-tech text-main">Pre-Flight Local:</span> sonda duração e silêncios no FFmpeg antes de chamar o LLM (0 tokens).
+            </div>
+            <div>
+              <span className="font-mono-tech text-main">Stream Copy:</span> cortes sem filtro/overlay saem sem re-encodar em segundos.
+            </div>
+            <div>
+              <span className="font-mono-tech text-main">Fila Paralela:</span> múltiplos cortes processam em paralelo com cache LRU de silêncio.
             </div>
           </div>
         </section>

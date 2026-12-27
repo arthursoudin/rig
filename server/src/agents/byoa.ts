@@ -21,11 +21,19 @@ export interface ByoaMessage {
   toolName?: string;
 }
 
+export interface ByoaUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  estimated?: boolean;
+}
+
 export interface ByoaResponse {
   content: string;
   toolCalls: ByoaToolCall[];
   provider: ByoaProviderId;
   model: string;
+  usage?: ByoaUsage;
 }
 
 export interface ByoaRequestOptions {
@@ -35,6 +43,8 @@ export interface ByoaRequestOptions {
   apiKey?: string;
   baseUrl?: string;
   cliCommand?: string;
+  maxTokens?: number;
+  staticSystemPrefix?: string;
   messages: ByoaMessage[];
   tools?: ReadonlyArray<RigToolDefinition>;
   signal?: AbortSignal;
@@ -381,6 +391,12 @@ async function callAccountCli(options: ByoaRequestOptions): Promise<ByoaResponse
     toolCalls,
     provider: options.provider,
     model: model || cmd,
+    usage: {
+      inputTokens: Math.max(1, Math.ceil(prompt.length / 4)),
+      outputTokens: Math.max(1, Math.ceil(output.length / 4)),
+      cachedTokens: 0,
+      estimated: true,
+    },
   };
 }
 
@@ -474,6 +490,12 @@ async function callOpenCodeServer(options: ByoaRequestOptions): Promise<ByoaResp
     toolCalls,
     provider: 'opencode',
     model: options.model || 'opencode-server',
+    usage: {
+      inputTokens: Math.max(1, Math.ceil(prompt.length / 4)),
+      outputTokens: Math.max(1, Math.ceil(rawText.length / 4)),
+      cachedTokens: 0,
+      estimated: true,
+    },
   };
 }
 
@@ -507,6 +529,7 @@ async function callOpenAi(options: ByoaRequestOptions): Promise<ByoaResponse> {
   const body: Record<string, unknown> = {
     model: options.model,
     messages: apiMessages,
+    max_tokens: options.maxTokens ?? 1400,
   };
 
   if (options.tools && options.tools.length > 0) {
@@ -538,6 +561,11 @@ async function callOpenAi(options: ByoaRequestOptions): Promise<ByoaResponse> {
   }
 
   const data = (await res.json()) as {
+    usage?: {
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      prompt_tokens_details?: { cached_tokens?: number };
+    };
     choices?: Array<{
       message?: {
         content?: string | null;
@@ -563,6 +591,13 @@ async function callOpenAi(options: ByoaRequestOptions): Promise<ByoaResponse> {
     toolCalls,
     provider: options.provider,
     model: options.model,
+    usage: data.usage
+      ? {
+          inputTokens: Number(data.usage.prompt_tokens ?? 0),
+          outputTokens: Number(data.usage.completion_tokens ?? 0),
+          cachedTokens: Number(data.usage.prompt_tokens_details?.cached_tokens ?? 0),
+        }
+      : undefined,
   };
 }
 
@@ -614,17 +649,48 @@ async function callAnthropic(options: ByoaRequestOptions): Promise<ByoaResponse>
 
   const body: Record<string, unknown> = {
     model: options.model,
-    max_tokens: 2048,
+    max_tokens: options.maxTokens ?? 1400,
     messages: apiMessages,
   };
-  if (systemParts.length > 0) {
-    body.system = systemParts.join('\n\n');
+
+  if (options.staticSystemPrefix) {
+    const systemBlocks: Array<Record<string, unknown>> = [
+      {
+        type: 'text',
+        text: options.staticSystemPrefix,
+        cache_control: { type: 'ephemeral' },
+      },
+    ];
+    const extraSys = systemParts
+      .filter((p) => p && p !== options.staticSystemPrefix)
+      .join('\n\n')
+      .trim();
+    if (extraSys) {
+      systemBlocks.push({ type: 'text', text: extraSys });
+    }
+    body.system = systemBlocks;
+  } else if (systemParts.length > 1) {
+    body.system = [
+      {
+        type: 'text',
+        text: systemParts[0],
+        cache_control: { type: 'ephemeral' },
+      },
+      {
+        type: 'text',
+        text: systemParts.slice(1).join('\n\n'),
+      },
+    ];
+  } else if (systemParts.length === 1) {
+    body.system = systemParts[0];
   }
+
   if (options.tools && options.tools.length > 0) {
-    body.tools = options.tools.map((tool) => ({
+    body.tools = options.tools.map((tool, idx, arr) => ({
       name: tool.name,
       description: tool.description,
       input_schema: tool.parameters,
+      ...(idx === arr.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}),
     }));
   }
 
@@ -645,6 +711,11 @@ async function callAnthropic(options: ByoaRequestOptions): Promise<ByoaResponse>
   }
 
   const data = (await res.json()) as {
+    usage?: {
+      input_tokens?: number;
+      output_tokens?: number;
+      cache_read_input_tokens?: number;
+    };
     content?: Array<{
       type: string;
       text?: string;
@@ -673,6 +744,13 @@ async function callAnthropic(options: ByoaRequestOptions): Promise<ByoaResponse>
     toolCalls,
     provider: 'anthropic',
     model: options.model,
+    usage: data.usage
+      ? {
+          inputTokens: Number(data.usage.input_tokens ?? 0),
+          outputTokens: Number(data.usage.output_tokens ?? 0),
+          cachedTokens: Number(data.usage.cache_read_input_tokens ?? 0),
+        }
+      : undefined,
   };
 }
 
@@ -721,7 +799,12 @@ async function callGemini(options: ByoaRequestOptions): Promise<ByoaResponse> {
     });
   }
 
-  const body: Record<string, unknown> = { contents };
+  const body: Record<string, unknown> = {
+    contents,
+    generationConfig: {
+      maxOutputTokens: options.maxTokens ?? 1400,
+    },
+  };
   if (systemParts.length > 0) {
     body.systemInstruction = { parts: [{ text: systemParts.join('\n\n') }] };
   }
@@ -760,6 +843,11 @@ async function callGemini(options: ByoaRequestOptions): Promise<ByoaResponse> {
   }
 
   const data = (await res.json()) as {
+    usageMetadata?: {
+      promptTokenCount?: number;
+      candidatesTokenCount?: number;
+      cachedContentTokenCount?: number;
+    };
     candidates?: Array<{
       content?: {
         parts?: Array<{
@@ -789,6 +877,13 @@ async function callGemini(options: ByoaRequestOptions): Promise<ByoaResponse> {
     toolCalls,
     provider: 'gemini',
     model: options.model,
+    usage: data.usageMetadata
+      ? {
+          inputTokens: Number(data.usageMetadata.promptTokenCount ?? 0),
+          outputTokens: Number(data.usageMetadata.candidatesTokenCount ?? 0),
+          cachedTokens: Number(data.usageMetadata.cachedContentTokenCount ?? 0),
+        }
+      : undefined,
   };
 }
 
@@ -822,6 +917,7 @@ async function callOllama(options: ByoaRequestOptions): Promise<ByoaResponse> {
       model: options.model,
       messages: apiMessages,
       stream: false,
+      options: { num_predict: options.maxTokens ?? 1400 },
     };
     if (includeTools && options.tools && options.tools.length > 0) {
       body.tools = options.tools.map((tool) => ({
@@ -863,6 +959,8 @@ async function callOllama(options: ByoaRequestOptions): Promise<ByoaResponse> {
   }
 
   const data = (await res.json()) as {
+    prompt_eval_count?: number;
+    eval_count?: number;
     message?: {
       content?: string;
       tool_calls?: Array<{
@@ -885,6 +983,14 @@ async function callOllama(options: ByoaRequestOptions): Promise<ByoaResponse> {
     toolCalls,
     provider: 'ollama',
     model: options.model,
+    usage:
+      data.prompt_eval_count !== undefined || data.eval_count !== undefined
+        ? {
+            inputTokens: Number(data.prompt_eval_count ?? 0),
+            outputTokens: Number(data.eval_count ?? 0),
+            cachedTokens: 0,
+          }
+        : undefined,
   };
 }
 

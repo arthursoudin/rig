@@ -9,6 +9,7 @@ import {
   type EngineId,
   type Message,
   type MessageTask,
+  type MessageUsage,
   type PlanStatus,
   type RenderJob,
 } from '../types.js';
@@ -59,6 +60,7 @@ interface MessageRow {
   tasks_json: string | null;
   plan_json: string | null;
   plan_status: PlanStatus | null;
+  usage_json: string | null;
   created_at: string;
 }
 
@@ -87,6 +89,7 @@ function mapMessage(row: MessageRow): Message {
     tasks: safeJsonParse<MessageTask[] | null>(row.tasks_json, null),
     plan: safeJsonParse<unknown | null>(row.plan_json, null),
     plan_status: row.plan_status,
+    usage: safeJsonParse<MessageUsage | null>(row.usage_json, null),
     created_at: row.created_at,
   };
 }

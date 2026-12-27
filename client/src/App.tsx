@@ -11,6 +11,7 @@ import {
   type SettingsPatch,
   type SystemStatusResponse,
   type ThemeId,
+  type TokenEconomyMode,
   type Workflow,
 } from './api/client';
 import { ToastStack, type ToastItem } from './components/Toast';
@@ -168,6 +169,21 @@ export function App() {
     }
   }
 
+  async function handleChangeTokenEconomy(mode: TokenEconomyMode) {
+    try {
+      await patchSettings({ token_economy: mode });
+      const label =
+        mode === 'ultra_eco'
+          ? 'Eco ⚡'
+          : mode === 'quality'
+            ? 'Qualidade'
+            : 'Equilibrado';
+      pushToast(`Economia de tokens: ${label}`, 'info');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Erro ao alterar economia.', 'error');
+    }
+  }
+
   async function handleRunWorkflowInChat(workflow: Workflow) {
     if (settings && settings.active_engine !== workflow.engine) {
       try {
@@ -252,6 +268,7 @@ export function App() {
             activeEngine={activeEngine}
             engineMeta={engineMeta}
             selectedModel={settings.default_model}
+            tokenEconomy={settings.token_economy}
             refreshTick={refreshTick}
             agentStream={agentStream}
             leftDrawerOpen={leftDrawerOpen}
@@ -263,6 +280,7 @@ export function App() {
               setRightDrawerOpen(false);
             }}
             onChangeModel={(modelId) => void handleChangeModel(modelId)}
+            onChangeTokenEconomy={(mode) => void handleChangeTokenEconomy(mode)}
             onOpenSettings={() => setActivePage('agentes')}
             onToast={pushToast}
           />

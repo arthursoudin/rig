@@ -57,6 +57,8 @@ export function readRawSettings(db: Database.Database): RigSettings {
     accent: safeJsonParse(map.get('accent'), DEFAULT_SETTINGS.accent),
     active_engine: safeJsonParse(map.get('active_engine'), DEFAULT_SETTINGS.active_engine),
     default_model: safeJsonParse(map.get('default_model'), DEFAULT_SETTINGS.default_model),
+    token_economy: safeJsonParse(map.get('token_economy'), DEFAULT_SETTINGS.token_economy),
+    render_quality: safeJsonParse(map.get('render_quality'), DEFAULT_SETTINGS.render_quality),
     byoa_providers: {
       anthropic: { ...DEFAULT_SETTINGS.byoa_providers.anthropic, ...storedProviders.anthropic },
       gemini: { ...DEFAULT_SETTINGS.byoa_providers.gemini, ...storedProviders.gemini },

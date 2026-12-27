@@ -17,6 +17,7 @@ import {
   type PreviewMedia,
   type QueueSummary,
   type RenderJob,
+  type TokenEconomyMode,
   type Workflow,
 } from '../api/client';
 import { ChatWorkspace } from '../components/ChatWorkspace';
@@ -29,6 +30,7 @@ interface WorkbenchPageProps {
   activeEngine: EngineId;
   engineMeta: EngineMeta;
   selectedModel: string;
+  tokenEconomy: TokenEconomyMode;
   refreshTick: number;
   agentStream: AgentStreamPayload | null;
   leftDrawerOpen: boolean;
@@ -37,6 +39,7 @@ interface WorkbenchPageProps {
   onConsumePendingSlash: () => void;
   onCloseDrawers: () => void;
   onChangeModel: (modelId: string) => void;
+  onChangeTokenEconomy: (mode: TokenEconomyMode) => void;
   onOpenSettings: () => void;
   onToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
 }
@@ -54,6 +57,7 @@ export function WorkbenchPage({
   activeEngine,
   engineMeta,
   selectedModel,
+  tokenEconomy,
   refreshTick,
   agentStream,
   leftDrawerOpen,
@@ -62,6 +66,7 @@ export function WorkbenchPage({
   onConsumePendingSlash,
   onCloseDrawers,
   onChangeModel,
+  onChangeTokenEconomy,
   onOpenSettings,
   onToast,
 }: WorkbenchPageProps) {
@@ -775,6 +780,7 @@ export function WorkbenchPage({
         libraryItems={allEngineLibrary}
         workflows={workflows}
         selectedModel={selectedModel}
+        tokenEconomy={tokenEconomy}
         draftText={draftText}
         sending={sending}
         streamingTasks={streamingTasks}
@@ -782,6 +788,7 @@ export function WorkbenchPage({
         onSendMessage={handleSendMessage}
         onStopGenerating={handleStopGenerating}
         onChangeModel={onChangeModel}
+        onChangeTokenEconomy={onChangeTokenEconomy}
         onChangeSubmode={(sub) => void handleChangeSubmode(sub)}
         onCycleSubmode={handleCycleSubmode}
         onRenameConversation={handleRenameConversation}

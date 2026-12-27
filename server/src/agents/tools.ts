@@ -38,67 +38,50 @@ export interface RigToolDefinition {
 export const RIG_TOOL_DEFINITIONS: ReadonlyArray<RigToolDefinition> = [
   {
     name: 'save_preferences',
-    description: 'Salva ou atualiza preferências no painel direito.',
+    description: 'Salva preferências da sessão no painel direito.',
     parameters: {
       type: 'object',
       properties: {
-        preferences: {
-          type: 'object',
-          description: 'Mapa chave-valor das preferências definidas durante a conversa.',
-        },
+        preferences: { type: 'object', description: 'Chave-valor.' },
       },
       required: ['preferences'],
     },
   },
   {
     name: 'transcribe_video',
-    description: 'Extrai áudio e gera transcrição com timestamps (Whisper).',
+    description: 'Transcreve áudio com timestamps (Whisper).',
     parameters: {
       type: 'object',
       properties: {
-        file_id: {
-          type: 'string',
-          description: 'ID ou @handle do item de vídeo na biblioteca.',
-        },
+        file_id: { type: 'string', description: 'ID ou @handle do vídeo.' },
       },
       required: ['file_id'],
     },
   },
   {
     name: 'detect_silence_and_hooks',
-    description: 'Identifica silêncios e melhores ganchos usando FFmpeg e/ou transcrição.',
+    description: 'Detecta silêncios e trechos ativos via FFmpeg.',
     parameters: {
       type: 'object',
       properties: {
-        transcript_id: {
-          type: 'string',
-          description: 'ID da transcrição gerada (opcional se file_id for informado).',
-        },
-        file_id: {
-          type: 'string',
-          description: 'ID ou @handle do vídeo na biblioteca para análise de silêncio.',
-        },
-        mode: {
-          type: 'string',
-          description: 'Submodo de edição (ex.: shorts, clipper, long).',
-        },
+        transcript_id: { type: 'string', description: 'ID transcrição (opcional).' },
+        file_id: { type: 'string', description: 'ID ou @handle.' },
+        mode: { type: 'string', description: 'Submodo (shorts, clipper, long).' },
       },
       required: ['mode'],
     },
   },
   {
     name: 'propose_edit_plan',
-    description: 'Envia o plano de cortes ou cenas para aprovação do usuário antes de renderizar.',
+    description: 'Envia plano para aprovação antes de renderizar.',
     parameters: {
       type: 'object',
       properties: {
-        summary: {
-          type: 'string',
-          description: 'Resumo curto do plano proposto.',
-        },
+        summary: { type: 'string', description: 'Resumo curto.' },
         clips_or_scenes: {
           type: 'array',
-          description: 'Lista de cortes ou cenas propostas com title, start, end, format e notes.',
+          description:
+            'Itens com title, start, end, format, notes, handle/library_item_id, removeSilences, punchInCuts, motionTheme, captionStyle, colorGrade, normalizeAudio, keepOriginalAspect.',
         },
       },
       required: ['clips_or_scenes'],
@@ -106,135 +89,86 @@ export const RIG_TOOL_DEFINITIONS: ReadonlyArray<RigToolDefinition> = [
   },
   {
     name: 'enqueue_render',
-    description:
-      'Adiciona cortes ou cenas aprovados na fila real do FFmpeg. Bloqueado até aprovação explícita do plano pelo usuário.',
+    description: 'Enfileira job no FFmpeg (bloqueado sem aprovação).',
     parameters: {
       type: 'object',
       properties: {
-        job_params: {
-          type: 'object',
-          description: 'Parâmetros de corte, formato 9:16, legendas queimadas e exportação.',
-        },
+        job_params: { type: 'object', description: 'Parâmetros do render.' },
       },
       required: ['job_params'],
     },
   },
   {
     name: 'list_library',
-    description: 'Consulta arquivos, estilos e skills disponíveis no motor ativo.',
+    description: 'Lista itens/skills do motor ativo.',
     parameters: {
       type: 'object',
       properties: {
-        engine: {
-          type: 'string',
-          description: 'Motor alvo: editor ou creator.',
-        },
-        category: {
-          type: 'string',
-          description: 'Categoria exclusiva do motor selecionado.',
-        },
+        engine: { type: 'string', description: 'editor ou creator.' },
+        category: { type: 'string', description: 'Categoria opcional.' },
       },
       required: ['engine'],
     },
   },
   {
     name: 'remember_memory',
-    description: 'Salva ou atualiza uma memória de longo prazo (estilo, marca, audiência, preferência ou feedback).',
+    description: 'Salva memória persistente (style/brand/audience/preference/fact/feedback).',
     parameters: {
       type: 'object',
       properties: {
-        category: {
-          type: 'string',
-          description: 'Categoria: style, brand, audience, preference, fact ou feedback.',
-        },
-        key: {
-          type: 'string',
-          description: 'Chave curta única da memória (ex.: tom_voz, paleta_canal).',
-        },
-        content: {
-          type: 'string',
-          description: 'Conteúdo objetivo para lembrar em sessões futuras.',
-        },
-        pinned: {
-          type: 'boolean',
-          description: 'Fixar memória para sempre entrar no contexto do agente.',
-        },
-        engine: {
-          type: 'string',
-          description: 'Escopo opcional: editor, creator ou global.',
-        },
+        category: { type: 'string', description: 'Categoria.' },
+        key: { type: 'string', description: 'Chave curta.' },
+        content: { type: 'string', description: 'Regra.' },
+        pinned: { type: 'boolean', description: 'Fixar?' },
+        engine: { type: 'string', description: 'editor|creator|global.' },
       },
       required: ['category', 'key', 'content'],
     },
   },
   {
     name: 'recall_memory',
-    description: 'Busca memórias de longo prazo salvas para o motor ativo e global.',
+    description: 'Busca memórias de longo prazo.',
     parameters: {
       type: 'object',
       properties: {
-        query: {
-          type: 'string',
-          description: 'Termo de busca opcional.',
-        },
-        category: {
-          type: 'string',
-          description: 'Filtro de categoria opcional.',
-        },
+        query: { type: 'string', description: 'Termo opcional.' },
+        category: { type: 'string', description: 'Categoria opcional.' },
       },
       required: [],
     },
   },
   {
     name: 'extract_frames',
-    description: 'Extrai frames JPEG distribuídos ao longo de um vídeo da biblioteca para inspeção visual.',
+    description: 'Extrai frames JPEG de um vídeo.',
     parameters: {
       type: 'object',
       properties: {
-        file_id: {
-          type: 'string',
-          description: 'ID ou @handle do vídeo na biblioteca.',
-        },
-        count: {
-          type: 'number',
-          description: 'Quantidade de frames (1 a 12, padrão 4).',
-        },
+        file_id: { type: 'string', description: 'ID ou @handle.' },
+        count: { type: 'number', description: '1-12 (padrão 4).' },
       },
       required: ['file_id'],
     },
   },
   {
     name: 'save_timeline',
-    description: 'Salva uma versão versionada da timeline/EDL (cortes, legendas, overlays e áudio).',
+    description: 'Salva versão da timeline/EDL.',
     parameters: {
       type: 'object',
       properties: {
-        title: {
-          type: 'string',
-          description: 'Nome da timeline/projeto.',
-        },
-        tracks: {
-          type: 'object',
-          description: 'Estrutura JSON de faixas, cortes e overlays da timeline.',
-        },
+        title: { type: 'string', description: 'Título.' },
+        tracks: { type: 'object', description: 'Faixas JSON.' },
       },
       required: ['title', 'tracks'],
     },
   },
   {
     name: 'generate_tts',
-    description: 'Gera áudio de narração TTS real (OpenAI TTS, edge-tts ou espeak-ng) e registra em Vozes.',
+    description: 'Gera narração TTS e salva em Vozes.',
     parameters: {
       type: 'object',
       properties: {
-        text: {
-          type: 'string',
-          description: 'Texto da narração.',
-        },
-        voice: {
-          type: 'string',
-          description: 'Nome da voz opcional (ex.: alloy, pt-BR-AntonioNeural, pt-br).',
-        },
+        text: { type: 'string', description: 'Texto.' },
+        voice: { type: 'string', description: 'Voz opcional.' },
       },
       required: ['text'],
     },
@@ -633,10 +567,48 @@ export async function executeRigTool(
             ...(typeof entry.dynamicCaptions === 'boolean'
               ? { dynamicCaptions: entry.dynamicCaptions }
               : {}),
-            ...(entry.captionStyle === 'editorial' ||
+            ...(entry.motionTheme === 'none' ||
+            entry.motionTheme === 'kinetic_type' ||
+            entry.motionTheme === 'cinema_hairline' ||
+            entry.motionTheme === 'highlight_slash' ||
+            entry.motionTheme === 'broadcast_lower'
+              ? { motionTheme: entry.motionTheme }
+              : {}),
+            ...(entry.captionStyle === 'whisper_clean' ||
+            entry.captionStyle === 'editorial' ||
+            entry.captionStyle === 'kinetic_highlight' ||
             entry.captionStyle === 'pop_yellow' ||
             entry.captionStyle === 'clean'
               ? { captionStyle: entry.captionStyle }
+              : {}),
+            ...(entry.colorGrade === 'natural' ||
+            entry.colorGrade === 'clean_punch' ||
+            entry.colorGrade === 'film_warm' ||
+            entry.colorGrade === 'moody_cinema'
+              ? { colorGrade: entry.colorGrade }
+              : {}),
+            ...(typeof entry.punchInCuts === 'boolean'
+              ? { punchInCuts: entry.punchInCuts }
+              : {}),
+            ...(typeof entry.fadeInOut === 'boolean'
+              ? { fadeInOut: entry.fadeInOut }
+              : {}),
+            ...(typeof entry.keepOriginalAspect === 'boolean'
+              ? { keepOriginalAspect: entry.keepOriginalAspect }
+              : {}),
+            ...(typeof entry.silenceNoiseDb === 'number' && Number.isFinite(entry.silenceNoiseDb)
+              ? { silenceNoiseDb: entry.silenceNoiseDb }
+              : {}),
+            ...(typeof entry.minSilenceSec === 'number' && Number.isFinite(entry.minSilenceSec)
+              ? { minSilenceSec: entry.minSilenceSec }
+              : {}),
+            ...(typeof entry.speechPadSec === 'number' && Number.isFinite(entry.speechPadSec)
+              ? { speechPadSec: entry.speechPadSec }
+              : {}),
+            ...(entry.renderQuality === 'draft' ||
+            entry.renderQuality === 'standard' ||
+            entry.renderQuality === 'master'
+              ? { renderQuality: entry.renderQuality }
               : {}),
             ...(typeof entry.accentHex === 'string' && entry.accentHex.trim()
               ? { accentHex: entry.accentHex.trim() }

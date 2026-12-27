@@ -241,14 +241,14 @@ describe('Phase 5: Motion Graphics, Jump Cuts, Memory, Skills, MCP & Timelines',
     }
   });
 
-  it('seeds 10 starter skills, preserves engine isolation, manages memories CRUD, and propagates skill preset in orchestrator', async () => {
+  it('seeds 12 starter skills, preserves engine isolation, manages memories CRUD, and propagates skill preset in orchestrator', async () => {
     const seedRes = await fetch(`${baseUrl}/api/library/seed-skills`, {
       method: 'POST',
     });
     assert.equal(seedRes.status, 200);
     const seedBody = (await seedRes.json()) as { ok: boolean; inserted: number };
     assert.equal(seedBody.ok, true);
-    assert.equal(seedBody.inserted, 10);
+    assert.equal(seedBody.inserted, 12);
 
     // Idempotent re-seed
     const reseed = (await (

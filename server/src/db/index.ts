@@ -19,20 +19,30 @@ export function seedStarterSkills(db: Database.Database): number {
       id, engine, category, name, handle, file_path, metadata_json, created_at
     ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
   `);
+  const updateSkill = db.prepare(`
+    UPDATE library_items
+    SET name = ?, handle = ?, category = ?, metadata_json = ?
+    WHERE id = ? AND metadata_json != ?
+  `);
 
   let inserted = 0;
   const tx = db.transaction(() => {
     for (const skill of STARTER_SKILLS) {
+      const metaStr = JSON.stringify(skill.metadata);
       const info = insertSkill.run(
         skill.id,
         skill.engine,
         skill.category,
         skill.name,
         skill.handle,
-        JSON.stringify(skill.metadata),
+        metaStr,
         now
       );
-      inserted += info.changes;
+      if (info.changes > 0) {
+        inserted += info.changes;
+      } else {
+        updateSkill.run(skill.name, skill.handle, skill.category, metaStr, skill.id, metaStr);
+      }
     }
   });
   tx();
@@ -51,6 +61,12 @@ export function createDatabase(
 
   const initTx = db.transaction(() => {
     db.exec(SCHEMA_SQL);
+
+    // Safe migration for existing DBs created before v4
+    const msgCols = db.prepare(`PRAGMA table_info(messages)`).all() as Array<{ name: string }>;
+    if (!msgCols.some((c) => c.name === 'usage_json')) {
+      db.exec(`ALTER TABLE messages ADD COLUMN usage_json TEXT`);
+    }
 
     const now = new Date().toISOString();
 
@@ -97,13 +113,13 @@ export function createDatabase(
     }
 
     const skillsSeededRow = db
-      .prepare(`SELECT value FROM settings WHERE key = 'seed_skills_v1_applied'`)
+      .prepare(`SELECT value FROM settings WHERE key = 'seed_skills_v2_applied'`)
       .get() as { value: string } | undefined;
 
     if (seedSkills && !skillsSeededRow) {
       seedStarterSkills(db);
       db.prepare(
-        `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('seed_skills_v1_applied', 'true', ?)`
+        `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('seed_skills_v2_applied', 'true', ?)`
       ).run(now);
     }
   });

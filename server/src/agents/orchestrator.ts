@@ -7,17 +7,30 @@ import type { EventBus } from '../services/events.js';
 import { readRawSettings } from '../services/settingsStore.js';
 import { discoverMcpTools, callMcpTool } from '../mcp/client.js';
 import type {
+  CaptionStyle,
   ClipMotionOptions,
+  ColorGradePreset,
   Conversation,
   EngineId,
   McpServerEntry,
   MemoryItem,
   Message,
   MessageTask,
+  MessageUsage,
+  MotionTheme,
   PlanStatus,
   RenderJob,
+  RenderQualityPreset,
 } from '../types.js';
 import { parseModelSelection, sendByoaChat, type ByoaMessage } from './byoa.js';
+import {
+  ECONOMY_PROFILES,
+  buildDynamicTurnContext,
+  buildStaticSystemPrompt,
+  compactToolResult,
+  isDeterministicFastPathEligible,
+  selectToolsForTurn,
+} from './tokenEconomy.js';
 import {
   RIG_TOOL_DEFINITIONS,
   executeRigTool,
@@ -34,6 +47,7 @@ interface MessageRow {
   tasks_json: string | null;
   plan_json: string | null;
   plan_status: PlanStatus | null;
+  usage_json: string | null;
   created_at: string;
 }
 
@@ -81,6 +95,7 @@ function mapMessage(row: MessageRow): Message {
     tasks: safeJson<MessageTask[] | null>(row.tasks_json, null),
     plan: safeJson<unknown | null>(row.plan_json, null),
     plan_status: row.plan_status,
+    usage: safeJson<MessageUsage | null>(row.usage_json, null),
     created_at: row.created_at,
   };
 }
@@ -121,6 +136,7 @@ export interface RunChatResult {
   userMessage: Message;
   agentMessage: Message;
   providerUsed: string;
+  usage: MessageUsage;
 }
 
 interface MemoryRow {
@@ -158,6 +174,29 @@ const VALID_OVERLAY_TYPES = new Set([
   'chapter_card',
 ]);
 
+const VALID_MOTION_THEMES = new Set<MotionTheme>([
+  'none',
+  'kinetic_type',
+  'cinema_hairline',
+  'highlight_slash',
+  'broadcast_lower',
+]);
+
+const VALID_CAPTION_STYLES = new Set<CaptionStyle>([
+  'whisper_clean',
+  'editorial',
+  'kinetic_highlight',
+  'pop_yellow',
+  'clean',
+]);
+
+const VALID_COLOR_GRADES = new Set<ColorGradePreset>([
+  'natural',
+  'clean_punch',
+  'film_warm',
+  'moody_cinema',
+]);
+
 function normalizeSkillPreset(raw: unknown): SkillPreset | null {
   if (!raw || typeof raw !== 'object') return null;
   const src = raw as Record<string, unknown>;
@@ -167,12 +206,44 @@ function normalizeSkillPreset(raw: unknown): SkillPreset | null {
   if (typeof src.normalizeAudio === 'boolean') preset.normalizeAudio = src.normalizeAudio;
   if (typeof src.progressBar === 'boolean') preset.progressBar = src.progressBar;
   if (typeof src.dynamicCaptions === 'boolean') preset.dynamicCaptions = src.dynamicCaptions;
+  if (typeof src.punchInCuts === 'boolean') preset.punchInCuts = src.punchInCuts;
+  if (typeof src.fadeInOut === 'boolean') preset.fadeInOut = src.fadeInOut;
+  if (typeof src.keepOriginalAspect === 'boolean') {
+    preset.keepOriginalAspect = src.keepOriginalAspect;
+  }
+  if (typeof src.silenceNoiseDb === 'number' && Number.isFinite(src.silenceNoiseDb)) {
+    preset.silenceNoiseDb = src.silenceNoiseDb;
+  }
+  if (typeof src.minSilenceSec === 'number' && Number.isFinite(src.minSilenceSec)) {
+    preset.minSilenceSec = src.minSilenceSec;
+  }
+  if (typeof src.speechPadSec === 'number' && Number.isFinite(src.speechPadSec)) {
+    preset.speechPadSec = src.speechPadSec;
+  }
   if (
-    src.captionStyle === 'editorial' ||
-    src.captionStyle === 'pop_yellow' ||
-    src.captionStyle === 'clean'
+    src.renderQuality === 'draft' ||
+    src.renderQuality === 'standard' ||
+    src.renderQuality === 'master'
   ) {
-    preset.captionStyle = src.captionStyle;
+    preset.renderQuality = src.renderQuality as RenderQualityPreset;
+  }
+  if (
+    typeof src.motionTheme === 'string' &&
+    VALID_MOTION_THEMES.has(src.motionTheme as MotionTheme)
+  ) {
+    preset.motionTheme = src.motionTheme as MotionTheme;
+  }
+  if (
+    typeof src.captionStyle === 'string' &&
+    VALID_CAPTION_STYLES.has(src.captionStyle as CaptionStyle)
+  ) {
+    preset.captionStyle = src.captionStyle as CaptionStyle;
+  }
+  if (
+    typeof src.colorGrade === 'string' &&
+    VALID_COLOR_GRADES.has(src.colorGrade as ColorGradePreset)
+  ) {
+    preset.colorGrade = src.colorGrade as ColorGradePreset;
   }
   if (typeof src.accentHex === 'string' && src.accentHex.trim()) {
     preset.accentHex = src.accentHex.trim();
@@ -202,15 +273,24 @@ function mergeSkillPresetIntoPlan(plan: ProposedPlan, preset: SkillPreset | null
   if (!preset) return plan;
   return {
     ...plan,
-    items: plan.items.map((item) => ({
-      ...preset,
-      ...item,
-      format: item.format ?? preset.format,
-      overlays:
+    items: plan.items.map((item) => {
+      const mergedOverlays =
         item.overlays && item.overlays.length > 0
           ? item.overlays
-          : preset.overlays,
-    })),
+          : preset.overlays;
+      const resolvedOverlays = mergedOverlays?.map((ov) => ({
+        ...ov,
+        text: ov.text.replace(/\{\{TITLE\}\}/g, item.title.slice(0, 42)),
+      }));
+      return {
+        ...preset,
+        ...item,
+        format: item.format ?? preset.format,
+        ...(resolvedOverlays && resolvedOverlays.length > 0
+          ? { overlays: resolvedOverlays }
+          : {}),
+      };
+    }),
   };
 }
 
@@ -391,11 +471,24 @@ export class AgentOrchestrator {
       });
     };
 
+    const runStartedAt = Date.now();
     try {
       this.emitStream(conversation.id, { phase: 'started', tasks: [] });
 
       const settings = readRawSettings(this.db);
+      const economyMode = settings.token_economy ?? 'balanced';
+      const profile = ECONOMY_PROFILES[economyMode];
       const modelSelection = parseModelSelection(input.model, settings);
+
+      const usageAcc: MessageUsage = {
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedTokens: 0,
+        totalTokens: 0,
+        durationMs: 0,
+        llmCalls: 0,
+        economyMode,
+      };
 
       // Resolve slash workflow if invoked
       const workflow = trimmed.startsWith('/')
@@ -413,7 +506,7 @@ export class AgentOrchestrator {
       const handles = Array.from(trimmed.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) => m[1]);
       const primaryHandle = handles[0];
 
-      // Gather context
+      // Gather context trimmed per economy profile
       const preferences = this.db
         .prepare(
           `SELECT key, value FROM preferences
@@ -424,9 +517,9 @@ export class AgentOrchestrator {
       const libraryItems = this.db
         .prepare(
           `SELECT id, category, name, handle, file_path, metadata_json FROM library_items
-           WHERE engine = ? ORDER BY created_at DESC LIMIT 30`
+           WHERE engine = ? ORDER BY created_at DESC LIMIT ?`
         )
-        .all(conversation.engine) as Array<{
+        .all(conversation.engine, profile.libraryLimit) as Array<{
           id: string;
           category: string;
           name: string;
@@ -441,9 +534,9 @@ export class AgentOrchestrator {
           `SELECT id, engine, category, key, content, pinned FROM memories
            WHERE engine IN (?, 'global')
            ORDER BY pinned DESC, updated_at DESC
-           LIMIT 12`
+           LIMIT ?`
         )
-        .all(conversation.engine) as MemoryRow[];
+        .all(conversation.engine, profile.memoryLimit) as MemoryRow[];
       if (memoryRows.length > 0) {
         const usedAt = new Date().toISOString();
         const touchMem = this.db.prepare(`UPDATE memories SET last_used_at = ? WHERE id = ?`);
@@ -457,6 +550,7 @@ export class AgentOrchestrator {
         handle: string;
         name: string;
         prompt: string;
+        editLevel?: string;
         preset: SkillPreset | null;
       }> = [];
       let mergedSkillPreset: SkillPreset = {};
@@ -476,6 +570,7 @@ export class AgentOrchestrator {
           handle: found.handle,
           name: found.name,
           prompt: typeof meta.prompt === 'string' ? meta.prompt : '',
+          editLevel: typeof meta.editLevel === 'string' ? meta.editLevel : undefined,
           preset,
         });
         if (preset) {
@@ -494,75 +589,139 @@ export class AgentOrchestrator {
         ? mergedSkillPreset
         : null;
 
+      // Resolve target video early for pre-flight FFmpeg inspection (0 LLM tokens)
+      let targetVideo = handles
+        .map((h) =>
+          libraryItems.find(
+            (i) => i.handle.toLowerCase() === h.toLowerCase() && i.file_path
+          )
+        )
+        .find(Boolean);
+      if (!targetVideo && primaryHandle) {
+        targetVideo = libraryItems.find(
+          (i) => i.handle.toLowerCase() === primaryHandle.toLowerCase() && i.file_path
+        );
+      }
+      if (!targetVideo) {
+        targetVideo = libraryItems.find(
+          (i) => i.file_path && /\.(mp4|mov|mkv|webm|avi)$/i.test(i.file_path)
+        );
+      }
+
       const enabledSubagents = settings.subagents
         .filter((sa) => sa.enabled)
-        .map((sa) => `${sa.name} (${sa.description})`);
+        .map((sa) => sa.name);
 
-      if (modelSelection.configured) {
+      const useFastPath =
+        profile.allowZeroTokenFastPath &&
+        isDeterministicFastPathEligible(trimmed, {
+          hasWorkflow: Boolean(workflow),
+          hasReferencedSkill: referencedSkills.length > 0,
+          hasVideo: Boolean(targetVideo),
+        });
+
+      const needsPreflight =
+        Boolean(targetVideo?.file_path) &&
+        (Boolean(workflow) ||
+          referencedSkills.length > 0 ||
+          /(cort|short|highlight|sil[eê]ncio|edita|plano|clipe|podcast|vlog|natural)/i.test(trimmed));
+
+      let preflightHooks: Array<{
+        title: string;
+        start: string;
+        end: string;
+        reason: string;
+      }> = [];
+      let preflightSilenceCount = 0;
+      let preflightDuration = 0;
+      let preflightSummary: string | null = null;
+      const hasFfmpeg = await isFfmpegAvailable();
+
+      if (needsPreflight && targetVideo?.file_path && hasFfmpeg) {
+        pushTask({
+          id: 't-preflight',
+          label: 'preflight_ffmpeg',
+          status: 'running',
+          detail: `@${targetVideo.handle}`,
+        });
+        const silRes = await executeRigTool(
+          'detect_silence_and_hooks',
+          { file_id: targetVideo.id, mode: conversation.submode },
+          {
+            db: this.db,
+            storageDir: this.storageDir,
+            events: this.events,
+            engine: conversation.engine,
+            conversationId: conversation.id,
+            allowRender: false,
+            signal: controller.signal,
+          }
+        );
+        preflightSilenceCount = Number(silRes.silence_count ?? 0);
+        preflightDuration = Number(silRes.duration_sec ?? 0);
+        preflightHooks = Array.isArray(silRes.hooks) ? (silRes.hooks as any[]) : [];
+        preflightSummary = `@${targetVideo.handle} dur=${preflightDuration.toFixed(1)}s silencios=${preflightSilenceCount} ganchos=${preflightHooks.length}`;
+        pushTask({
+          id: 't-preflight',
+          label: 'preflight_ffmpeg',
+          status: 'completed',
+          detail: `${preflightDuration.toFixed(1)}s • ${preflightSilenceCount} sil.`,
+        });
+      }
+
+      if (modelSelection.configured && !useFastPath) {
         providerUsed = `${modelSelection.provider}:${modelSelection.model}`;
 
         const externalMcp = await this.loadExternalMcpTools(
           settings.connectors.mcpServers ?? []
         );
-        const allTools: RigToolDefinition[] = [
+        const combinedTools: RigToolDefinition[] = [
           ...RIG_TOOL_DEFINITIONS,
           ...externalMcp.definitions,
         ];
+        const prunedTools = selectToolsForTurn(combinedTools, {
+          engine: conversation.engine,
+          userText: trimmed,
+          hasVideo: Boolean(targetVideo),
+          economyMode,
+        });
 
         const historyRows = this.db
           .prepare(
-            `SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 12`
+            `SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT ?`
           )
-          .all(conversation.id) as Array<{ role: string; content: string }>;
+          .all(conversation.id, profile.historyLimit) as Array<{ role: string; content: string }>;
         historyRows.reverse();
 
-        const systemPrompt = [
-          `Você é o Agente orquestrador do RIG (motor ativo: ${conversation.engine}, submodo: ${conversation.submode}).`,
-          `Responda sempre em português claro e direto, sem mencionar marcas de modelo no texto.`,
-          `Sub-agentes internos ativos: ${enabledSubagents.join(', ') || 'nenhum'}.`,
-          memoryRows.length > 0
-            ? `Memórias de longo prazo (siga estas regras persistentes):\n${memoryRows
-                .map((m) => `- [${m.category}${m.pinned ? ', fixada' : ''}] ${m.key}: ${m.content}`)
-                .join('\n')}`
-            : '',
-          referencedSkills.length > 0
-            ? `Skills/estilos ativados pelo usuário:\n${referencedSkills
-                .map((s) => `- @${s.handle} (${s.name}): ${s.prompt}`)
-                .join('\n')}`
-            : '',
-          `Preferências salvas: ${
-            preferences.length > 0
-              ? preferences.map((p) => `${p.key}=${p.value}`).join(', ')
-              : 'nenhuma ainda'
-          }.`,
-          `Itens na biblioteca (${conversation.engine}): ${
-            libraryItems.length > 0
-              ? libraryItems.map((i) => `@${i.handle} [${i.category}, id=${i.id}]`).join(', ')
-              : 'biblioteca vazia'
-          }.`,
-          workflow
-            ? `O usuário acionou o fluxo ${workflow.slash_command} (${workflow.name}): ${workflow.description}. Passos: ${workflow.steps_json}.`
-            : '',
-          externalMcp.definitions.length > 0
-            ? `Ferramentas MCP externas disponíveis: ${externalMcp.definitions.map((d) => d.name).join(', ')}.`
-            : '',
-          `REGRAS OBRIGATÓRIAS:`,
-          `1. Use as ferramentas reais (list_library, save_preferences, remember_memory, recall_memory, transcribe_video, detect_silence_and_hooks, extract_frames, save_timeline, generate_tts, propose_edit_plan).`,
-          `2. NUNCA tente renderizar direto sem aprovação: use propose_edit_plan para mostrar os cortes/cenas com title, start, end, format, notes e opções de motion graphics/jump cuts.`,
-          `3. Ao propor cortes, se houver um vídeo na biblioteca, passe o handle ou library_item_id correspondente.`,
-        ]
-          .filter(Boolean)
-          .join('\n');
+        const staticPrefix = buildStaticSystemPrompt();
+        const dynamicContext = buildDynamicTurnContext({
+          engine: conversation.engine,
+          submode: conversation.submode,
+          enabledSubagents,
+          memories: memoryRows,
+          preferences,
+          libraryItems,
+          referencedSkills,
+          workflowSummary: workflow
+            ? `${workflow.slash_command} (${workflow.name}): ${workflow.steps_json}`
+            : null,
+          preflightSummary,
+          externalMcpToolNames: externalMcp.definitions.map((d) => d.name),
+        });
 
         const chatMessages: ByoaMessage[] = [
-          { role: 'system', content: systemPrompt },
+          { role: 'system', content: staticPrefix },
+          { role: 'system', content: dynamicContext },
           ...historyRows.map((h) => ({
             role: (h.role === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
-            content: h.content,
+            content:
+              h.content.length > profile.maxMsgChars
+                ? `${h.content.slice(0, profile.maxMsgChars)}…`
+                : h.content,
           })),
         ];
 
-        for (let iter = 0; iter < 8; iter += 1) {
+        for (let iter = 0; iter < profile.maxIterations; iter += 1) {
           if (controller.signal.aborted) {
             throw Object.assign(new Error('Execução cancelada.'), { name: 'AbortError' });
           }
@@ -574,10 +733,20 @@ export class AgentOrchestrator {
             apiKey: modelSelection.apiKey,
             baseUrl: modelSelection.baseUrl,
             cliCommand: modelSelection.cliCommand,
+            maxTokens: profile.maxTokens,
+            staticSystemPrefix: staticPrefix,
             messages: chatMessages,
-            tools: allTools,
+            tools: prunedTools,
             signal: controller.signal,
           });
+
+          usageAcc.llmCalls += 1;
+          if (response.usage) {
+            usageAcc.inputTokens += response.usage.inputTokens;
+            usageAcc.outputTokens += response.usage.outputTokens;
+            usageAcc.cachedTokens += response.usage.cachedTokens;
+            if (response.usage.estimated) usageAcc.estimated = true;
+          }
 
           if (response.toolCalls.length === 0) {
             finalContent = response.content.trim();
@@ -644,11 +813,12 @@ export class AgentOrchestrator {
                   : 'OK',
             });
 
+            const compacted = compactToolResult(tc.name, result, economyMode);
             chatMessages.push({
               role: 'tool',
               toolCallId: tc.id,
               toolName: tc.name,
-              content: JSON.stringify(result),
+              content: JSON.stringify(compacted),
             });
           }
 
@@ -663,7 +833,12 @@ export class AgentOrchestrator {
             : 'Etapas concluídas.';
         }
       } else {
-        // Local deterministic sub-agent inspection (when no BYOA API key / Ollama URL is enabled)
+        // Local deterministic sub-agent inspection OR ultra_eco Zero-Token Fast-Path
+        if (useFastPath) {
+          usageAcc.zeroTokenFastPath = true;
+          providerUsed = 'local-fast-path';
+        }
+
         pushTask({ id: 't-lib', label: 'list_library', status: 'running' });
         const libRes = await executeRigTool(
           'list_library',
@@ -694,35 +869,11 @@ export class AgentOrchestrator {
           });
         }
 
-        const hasFfmpeg = await isFfmpegAvailable();
-        let targetVideo = handles
-          .map((h) =>
-            libraryItems.find(
-              (i) => i.handle.toLowerCase() === h.toLowerCase() && i.file_path
-            )
-          )
-          .find(Boolean);
-        if (!targetVideo && primaryHandle) {
-          targetVideo = libraryItems.find(
-            (i) => i.handle.toLowerCase() === primaryHandle.toLowerCase() && i.file_path
-          );
-        }
-        if (!targetVideo) {
-          targetVideo = libraryItems.find(
-            (i) => i.file_path && /\.(mp4|mov|mkv|webm|avi)$/i.test(i.file_path)
-          );
-        }
+        let detectedHooks = preflightHooks;
+        let silenceCount = preflightSilenceCount;
+        let probedDuration = preflightDuration;
 
-        let detectedHooks: Array<{
-          title: string;
-          start: string;
-          end: string;
-          reason: string;
-        }> = [];
-        let silenceCount = 0;
-        let probedDuration = 0;
-
-        if (targetVideo?.file_path && hasFfmpeg) {
+        if (!needsPreflight && targetVideo?.file_path && hasFfmpeg) {
           pushTask({
             id: 't-sil',
             label: 'detect_silence_and_hooks',
@@ -751,7 +902,7 @@ export class AgentOrchestrator {
             status: 'completed',
             detail: `${silenceCount} silêncio(s)`,
           });
-        } else if (targetVideo?.file_path) {
+        } else if (!needsPreflight && targetVideo?.file_path) {
           const full = resolveSafeStoragePath(this.storageDir, targetVideo.file_path);
           if (full) {
             const p = await probeMedia(full).catch(() => null);
@@ -771,14 +922,16 @@ export class AgentOrchestrator {
                   title: hook.title,
                   start: hook.start,
                   end: hook.end,
-                  format: activeSkillPreset?.format ?? (conversation.engine === 'editor' ? '9:16' : '16:9'),
+                  format:
+                    activeSkillPreset?.format ?? (conversation.engine === 'editor' ? '9:16' : '16:9'),
                   notes: hook.reason,
                   ...(targetVideo ? { handle: `@${targetVideo.handle}`, library_item_id: targetVideo.id } : {}),
                 }))
               : steps.map((s) => ({
                   ...(activeSkillPreset ?? {}),
                   title: s.label,
-                  format: activeSkillPreset?.format ?? (conversation.engine === 'editor' ? '9:16' : '16:9'),
+                  format:
+                    activeSkillPreset?.format ?? (conversation.engine === 'editor' ? '9:16' : '16:9'),
                   notes: s.tool ? `Ferramenta: ${s.tool}` : 'Etapa do fluxo',
                   ...(targetVideo ? { handle: `@${targetVideo.handle}`, library_item_id: targetVideo.id } : {}),
                 }));
@@ -807,19 +960,21 @@ export class AgentOrchestrator {
             status: 'completed',
             detail: `${planItems.length} item(s)`,
           });
-          finalContent = `Fluxo ${workflow.slash_command} analisado com ferramentas locais.${
+          finalContent = `Fluxo ${workflow.slash_command} preparado${
+            useFastPath ? ' via atalho local (0 tokens)' : ' com ferramentas locais'
+          }.${
             targetVideo
-              ? ` Vídeo selecionado: @${targetVideo.handle} (${probedDuration.toFixed(1)}s, ${silenceCount} silêncios detectados).`
+              ? ` Vídeo: @${targetVideo.handle} (${probedDuration.toFixed(1)}s, ${silenceCount} silêncio(s)).`
               : ''
           }${
             referencedSkills.length > 0
-              ? ` Receita aplicada: ${referencedSkills.map((s) => s.name).join(', ')}.`
+              ? ` Receita: ${referencedSkills.map((s) => s.name).join(', ')}.`
               : ''
-          }\n\nRevise o plano abaixo e clique em "Aprovar e Renderizar" para enfileirar no FFmpeg real. Para conversação completa por IA, ative um provedor BYOA em Agentes & Motor.`;
+          }\n\nRevise o plano abaixo e clique em "Aprovar e Renderizar".`;
         } else if (
           detectedHooks.length > 0 ||
           referencedSkills.length > 0 ||
-          /(plano|cortes?|shorts?|roteiro|cenas?|editar|criar|gerar|viral|motion|legenda)/i.test(trimmed)
+          /(plano|cortes?|shorts?|highlight|roteiro|cenas?|editar|criar|gerar|viral|motion|legenda|vlog|natural)/i.test(trimmed)
         ) {
           const planItems: ProposedPlanItem[] =
             detectedHooks.length > 0
@@ -828,7 +983,8 @@ export class AgentOrchestrator {
                   title: hook.title,
                   start: hook.start,
                   end: hook.end,
-                  format: activeSkillPreset?.format ?? (conversation.engine === 'editor' ? '9:16' : '16:9'),
+                  format:
+                    activeSkillPreset?.format ?? (conversation.engine === 'editor' ? '9:16' : '16:9'),
                   notes: hook.reason,
                   ...(targetVideo ? { handle: `@${targetVideo.handle}`, library_item_id: targetVideo.id } : {}),
                 }))
@@ -838,7 +994,7 @@ export class AgentOrchestrator {
                       ...(activeSkillPreset ?? {}),
                       title: referencedSkills[0]?.name
                         ? `Corte #1 — ${referencedSkills[0].name}`
-                        : 'Corte #1 — Gancho principal',
+                        : 'Corte #1 — Trecho principal',
                       start: '00:00:00',
                       end: '00:00:05',
                       format: activeSkillPreset?.format ?? '9:16',
@@ -853,7 +1009,7 @@ export class AgentOrchestrator {
                       ...(activeSkillPreset ?? {}),
                       title: referencedSkills[0]?.name
                         ? `Cena #1 — ${referencedSkills[0].name}`
-                        : 'Cena #1 — Abertura 9:16',
+                        : 'Cena #1 — Abertura',
                       start: '00:00:00',
                       end: '00:00:04',
                       format: activeSkillPreset?.format ?? '9:16',
@@ -864,7 +1020,9 @@ export class AgentOrchestrator {
           await executeRigTool(
             'propose_edit_plan',
             {
-              summary: 'Plano local preparado via FFmpeg/biblioteca. Aguardando aprovação.',
+              summary: useFastPath
+                ? 'Plano gerado localmente (0 tokens) com receita pronta.'
+                : 'Plano local preparado via FFmpeg/biblioteca. Aguardando aprovação.',
               clips_or_scenes: planItems,
             },
             {
@@ -886,28 +1044,31 @@ export class AgentOrchestrator {
             detail: `${planItems.length} item(s)`,
           });
           finalContent = targetVideo
-            ? `Analisei @${targetVideo.handle} localmente (${probedDuration.toFixed(1)}s, ${silenceCount} silêncio(s) via FFmpeg)${
+            ? `Analisei @${targetVideo.handle} localmente (${probedDuration.toFixed(1)}s, ${silenceCount} silêncio(s))${
                 referencedSkills.length > 0
-                  ? ` usando ${referencedSkills.map((s) => s.name).join(', ')}`
+                  ? ` com ${referencedSkills.map((s) => s.name).join(', ')}`
                   : ''
-              } e montei o plano abaixo.\n\nAtive uma chave BYOA (Anthropic, Gemini, OpenAI ou Ollama) em Agentes & Motor para orquestração conversacional completa.`
+              }${useFastPath ? ' — 0 tokens gastos' : ''}.\n\nAjuste os controles abaixo se desejar e clique em "Aprovar e Renderizar".`
             : `Preparei o plano inicial abaixo${
                 referencedSkills.length > 0
                   ? ` com a receita ${referencedSkills.map((s) => s.name).join(', ')}`
                   : ''
-              }. Envie um vídeo na biblioteca (no Modo Editor) ou clique em "Aprovar e Renderizar" para testar a fila real do FFmpeg.\n\nAtive uma chave BYOA em Agentes & Motor para orquestração conversacional completa.`;
+              }${useFastPath ? ' (0 tokens gastos)' : ''}. Envie um vídeo na biblioteca ou clique em "Aprovar e Renderizar".`;
         } else {
-          finalContent = `Nenhum provedor BYOA está ativo no momento. As ferramentas locais de biblioteca e FFmpeg já estão prontas (${hasFfmpeg ? 'FFmpeg OK' : 'FFmpeg ausente'}).\n\nConfigure Anthropic, Gemini, OpenAI ou Ollama em Agentes & Motor, ou envie um pedido com @arquivo / /fluxo para gerar um plano de corte.`;
+          finalContent = `Nenhum provedor BYOA está ativo no momento. As ferramentas locais de biblioteca e FFmpeg já estão prontas (${hasFfmpeg ? 'FFmpeg OK' : 'FFmpeg ausente'}).\n\nConfigure Anthropic, Gemini, OpenAI, OpenCode ou Ollama em Agentes & Motor, ou clique em uma receita pronta.`;
         }
       }
+
+      usageAcc.totalTokens = usageAcc.inputTokens + usageAcc.outputTokens;
+      usageAcc.durationMs = Date.now() - runStartedAt;
 
       const nowAgent = new Date().toISOString();
       const agentMsgId = crypto.randomUUID();
       this.db.transaction(() => {
         this.db
           .prepare(
-            `INSERT INTO messages (id, conversation_id, role, content, tasks_json, plan_json, plan_status, created_at)
-             VALUES (?, ?, 'agent', ?, ?, ?, ?, ?)`
+            `INSERT INTO messages (id, conversation_id, role, content, tasks_json, plan_json, plan_status, usage_json, created_at)
+             VALUES (?, ?, 'agent', ?, ?, ?, ?, ?, ?)`
           )
           .run(
             agentMsgId,
@@ -916,6 +1077,7 @@ export class AgentOrchestrator {
             tasks.length > 0 ? JSON.stringify(tasks) : null,
             proposedPlan ? JSON.stringify(proposedPlan) : null,
             proposedPlan ? 'pending' : null,
+            JSON.stringify(usageAcc),
             nowAgent
           );
         this.db
@@ -939,7 +1101,7 @@ export class AgentOrchestrator {
         message: agentMessage,
       });
 
-      return { userMessage, agentMessage, providerUsed };
+      return { userMessage, agentMessage, providerUsed, usage: usageAcc };
     } catch (err) {
       const aborted = (err as Error)?.name === 'AbortError';
       const msg = aborted

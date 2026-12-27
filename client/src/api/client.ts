@@ -18,6 +18,35 @@ export type RenderStatus =
   | 'cancelled';
 export type ReviewStatus = 'pending' | 'approved' | 'needs_revision';
 
+export type TokenEconomyMode = 'ultra_eco' | 'balanced' | 'quality';
+export type RenderQualityPreset = 'draft' | 'standard' | 'master';
+export type MotionTheme =
+  | 'none'
+  | 'kinetic_type'
+  | 'cinema_hairline'
+  | 'highlight_slash'
+  | 'broadcast_lower';
+export type CaptionStyle =
+  | 'whisper_clean'
+  | 'editorial'
+  | 'kinetic_highlight'
+  | 'pop_yellow'
+  | 'clean';
+export type ColorGradePreset = 'natural' | 'clean_punch' | 'film_warm' | 'moody_cinema';
+export type EditLevel = 'minimal' | 'moderate' | 'editorial' | 'dynamic';
+
+export interface MessageUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  totalTokens: number;
+  durationMs: number;
+  llmCalls: number;
+  economyMode: TokenEconomyMode;
+  zeroTokenFastPath?: boolean;
+  estimated?: boolean;
+}
+
 export interface EngineOption {
   id: string;
   label: string;
@@ -245,6 +274,8 @@ export interface RigSettings {
   accent: AccentId;
   active_engine: EngineId;
   default_model: string;
+  token_economy: TokenEconomyMode;
+  render_quality: RenderQualityPreset;
   byoa_providers: {
     anthropic: ByoaProviderSetting;
     gemini: ByoaProviderSetting;
@@ -262,6 +293,8 @@ export interface SettingsPatch {
   accent?: AccentId;
   active_engine?: EngineId;
   default_model?: string;
+  token_economy?: TokenEconomyMode;
+  render_quality?: RenderQualityPreset;
   byoa_providers?: {
     anthropic?: Partial<ByoaProviderSetting>;
     gemini?: Partial<ByoaProviderSetting>;
@@ -311,7 +344,16 @@ export interface EditPlanItem {
   normalizeAudio?: boolean;
   progressBar?: boolean;
   dynamicCaptions?: boolean;
-  captionStyle?: 'editorial' | 'pop_yellow' | 'clean';
+  motionTheme?: MotionTheme;
+  captionStyle?: CaptionStyle;
+  colorGrade?: ColorGradePreset;
+  punchInCuts?: boolean;
+  fadeInOut?: boolean;
+  keepOriginalAspect?: boolean;
+  silenceNoiseDb?: number;
+  minSilenceSec?: number;
+  speechPadSec?: number;
+  renderQuality?: RenderQualityPreset;
   accentHex?: string;
   overlays?: MotionGraphicOverlay[];
   bgMusicPath?: string;
@@ -332,6 +374,7 @@ export interface Message {
   tasks: MessageTask[] | null;
   plan: EditPlan | Record<string, unknown> | null;
   plan_status: PlanStatus | null;
+  usage?: MessageUsage | null;
   created_at: string;
 }
 

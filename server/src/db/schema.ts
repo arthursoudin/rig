@@ -1,6 +1,12 @@
-import type { RigSettings } from '../types.js';
+import type {
+  CaptionStyle,
+  ColorGradePreset,
+  EditLevel,
+  MotionTheme,
+  RigSettings,
+} from '../types.js';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -25,6 +31,7 @@ CREATE TABLE IF NOT EXISTS messages (
   tasks_json TEXT,
   plan_json TEXT,
   plan_status TEXT CHECK(plan_status IS NULL OR plan_status IN ('pending', 'approved', 'rejected', 'revised')),
+  usage_json TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -156,6 +163,8 @@ export const DEFAULT_SETTINGS: RigSettings = {
   accent: 'signal-orange',
   active_engine: 'editor',
   default_model: 'anthropic:claude-3-7-sonnet',
+  token_economy: 'balanced',
+  render_quality: 'standard',
   byoa_providers: {
     anthropic: {
       enabled: false,
@@ -311,14 +320,22 @@ export interface StarterSkillSeed {
   metadata: {
     description: string;
     beginnerLabel: string;
+    editLevel: EditLevel;
     prompt: string;
     preset: {
-      format: '9:16' | '16:9' | '1:1';
+      format?: '9:16' | '16:9' | '1:1';
+      keepOriginalAspect?: boolean;
       removeSilences: boolean;
+      minSilenceSec?: number;
+      speechPadSec?: number;
       normalizeAudio: boolean;
       progressBar: boolean;
       dynamicCaptions: boolean;
-      captionStyle: 'editorial' | 'pop_yellow' | 'clean';
+      motionTheme: MotionTheme;
+      captionStyle: CaptionStyle;
+      colorGrade: ColorGradePreset;
+      punchInCuts?: boolean;
+      fadeInOut?: boolean;
       accentHex: string;
       overlays?: Array<{
         type: 'hook_banner' | 'lower_third' | 'callout_badge' | 'chapter_card';
@@ -332,53 +349,100 @@ export interface StarterSkillSeed {
 }
 
 export const STARTER_SKILLS: StarterSkillSeed[] = [
+  // ======================== MODO EDITOR (7 skills) ========================
   {
-    id: 'skill-viral-shorts-916',
+    id: 'skill-edicao-invisivel',
     engine: 'editor',
     category: 'cut_skills',
-    name: 'Shorts Viral 9:16',
-    handle: 'viral_shorts_916',
+    name: 'Edição Invisível (Natural)',
+    handle: 'edicao_invisivel',
     metadata: {
-      description: 'Corta pausas mortas, põe legenda animada, barra de progresso e título de gancho no topo.',
-      beginnerLabel: 'Deixar viral (Shorts)',
+      description:
+        'Mantém a proporção original, sem caixas, sem legendas e sem exageros — só áudio equilibrado e fade suave.',
+      beginnerLabel: 'Pouca Edição (Natural)',
+      editLevel: 'minimal',
       prompt:
-        'Aplique ritmo rápido com jump cuts (removeSilences=true), formato 9:16, hook banner no topo nos primeiros 3s, barra de progresso e áudio normalizado em -14 LUFS.',
+        'Edição invisível e respeitosa: mantenha proporção original (keepOriginalAspect=true), sem overlays ou legendas (motionTheme=none), áudio -14 LUFS e fade suave.',
+      preset: {
+        keepOriginalAspect: true,
+        removeSilences: false,
+        normalizeAudio: true,
+        progressBar: false,
+        dynamicCaptions: false,
+        motionTheme: 'none',
+        captionStyle: 'whisper_clean',
+        colorGrade: 'natural',
+        punchInCuts: false,
+        fadeInOut: true,
+        accentHex: '#E85D2A',
+      },
+    },
+  },
+  {
+    id: 'skill-highlight-cirurgico',
+    engine: 'editor',
+    category: 'cut_skills',
+    name: 'Highlight Cirúrgico',
+    handle: 'highlight_cirurgico',
+    metadata: {
+      description:
+        'Extrai o clímax com corte chanfrado diagonal, zoom alternado sutil (punch-in) e legenda editorial precisa.',
+      beginnerLabel: 'Highlight (Clímax)',
+      editLevel: 'dynamic',
+      prompt:
+        'Foque no momento de maior energia/impacto. Use motionTheme=highlight_slash (fita chanfrada diagonal, sem bloco reto), jump cuts com respiro curto, punch-in alternado e legendas kinetic_highlight.',
       preset: {
         format: '9:16',
         removeSilences: true,
+        minSilenceSec: 0.4,
+        speechPadSec: 0.07,
         normalizeAudio: true,
-        progressBar: true,
+        progressBar: false,
         dynamicCaptions: true,
-        captionStyle: 'pop_yellow',
+        motionTheme: 'highlight_slash',
+        captionStyle: 'kinetic_highlight',
+        colorGrade: 'clean_punch',
+        punchInCuts: true,
+        fadeInOut: false,
         accentHex: '#E85D2A',
         overlays: [
-          { type: 'hook_banner', text: 'PRESTA ATENÇÃO NISSO', subtitle: 'Corte de alta retenção', startSec: 0, endSec: 2.8 },
+          {
+            type: 'callout_badge',
+            text: '{{TITLE}}',
+            startSec: 0.1,
+            endSec: 2.3,
+          },
         ],
       },
     },
   },
   {
-    id: 'skill-podcast-clipper',
+    id: 'skill-vlog-cinema',
     engine: 'editor',
     category: 'cut_skills',
-    name: 'Clipador de Podcast',
-    handle: 'podcast_clipper',
+    name: 'Vlog / Cinema Natural',
+    handle: 'vlog_cinema',
     metadata: {
-      description: 'Extrai os melhores trechos com barra de identificação do convidado e volume equilibrado.',
-      beginnerLabel: 'Cortar Podcast',
+      description:
+        'Preserva o respiro natural da fala, aplica tom quente sutil e tipografia serifada com fio fino.',
+      beginnerLabel: 'Vlog / Cinema',
+      editLevel: 'minimal',
       prompt:
-        'Identifique ganchos fortes no áudio, aplique lower-third com nome/tópico, removeSilences=true, legendas limpas e normalização de voz -14 LUFS.',
+        'Ritmo calmo e autêntico em 16:9: corte apenas pausas maiores que 0.9s preservando respiro (speechPadSec=0.14), colorGrade=film_warm, motionTheme=cinema_hairline e fade suave.',
       preset: {
-        format: '9:16',
+        format: '16:9',
         removeSilences: true,
+        minSilenceSec: 0.9,
+        speechPadSec: 0.14,
         normalizeAudio: true,
-        progressBar: true,
-        dynamicCaptions: true,
-        captionStyle: 'editorial',
+        progressBar: false,
+        dynamicCaptions: false,
+        motionTheme: 'cinema_hairline',
+        captionStyle: 'whisper_clean',
+        colorGrade: 'film_warm',
+        punchInCuts: false,
+        fadeInOut: true,
         accentHex: '#E85D2A',
-        overlays: [
-          { type: 'lower_third', text: 'Destaque do Episódio', subtitle: 'Podcast Clip', startSec: 0.4, endSec: 4.5 },
-        ],
       },
     },
   },
@@ -389,21 +453,56 @@ export const STARTER_SKILLS: StarterSkillSeed[] = [
     name: 'Corte Limpo YouTube 16:9',
     handle: 'corte_limpo_youtube',
     metadata: {
-      description: 'Remove respirações longas e silêncios mantendo tela horizontal limpa e áudio profissional.',
-      beginnerLabel: 'Limpar vídeo (YouTube)',
+      description:
+        'Remove silêncios mortos com micro-fade sem estalo, punch-in sutil e contraste limpo em tela horizontal.',
+      beginnerLabel: 'Limpar Vídeo (YouTube)',
+      editLevel: 'moderate',
       prompt:
-        'Mantenha 16:9, remova todos os silêncios maiores que 0.45s (jump cuts), adicione cartão de capítulo discreto e normalize o áudio para -14 LUFS.',
+        'Mantenha 16:9, remova silêncios acima de 0.55s com respiro natural (speechPadSec=0.10), aplique punch-in alternado discreto, motionTheme=cinema_hairline e áudio -14 LUFS.',
       preset: {
         format: '16:9',
         removeSilences: true,
+        minSilenceSec: 0.55,
+        speechPadSec: 0.1,
         normalizeAudio: true,
         progressBar: false,
         dynamicCaptions: false,
-        captionStyle: 'clean',
+        motionTheme: 'cinema_hairline',
+        captionStyle: 'whisper_clean',
+        colorGrade: 'clean_punch',
+        punchInCuts: true,
+        fadeInOut: true,
         accentHex: '#E85D2A',
-        overlays: [
-          { type: 'chapter_card', text: 'CAPÍTULO 01', subtitle: 'Início', startSec: 0.2, endSec: 3.0 },
-        ],
+      },
+    },
+  },
+  {
+    id: 'skill-podcast-clipper',
+    engine: 'editor',
+    category: 'cut_skills',
+    name: 'Clipador de Podcast',
+    handle: 'podcast_clipper',
+    metadata: {
+      description:
+        'Extrai trechos com identificação editorial limpa (sem bloco pesado), legenda discreta e voz equilibrada.',
+      beginnerLabel: 'Cortar Podcast',
+      editLevel: 'moderate',
+      prompt:
+        'Extraia falas marcantes preservando naturalidade (minSilenceSec=0.50, speechPadSec=0.09), use motionTheme=broadcast_lower flutuante sem caixas, captionStyle=whisper_clean e -14 LUFS.',
+      preset: {
+        format: '9:16',
+        removeSilences: true,
+        minSilenceSec: 0.5,
+        speechPadSec: 0.09,
+        normalizeAudio: true,
+        progressBar: false,
+        dynamicCaptions: true,
+        motionTheme: 'broadcast_lower',
+        captionStyle: 'whisper_clean',
+        colorGrade: 'natural',
+        punchInCuts: false,
+        fadeInOut: false,
+        accentHex: '#E85D2A',
       },
     },
   },
@@ -411,100 +510,96 @@ export const STARTER_SKILLS: StarterSkillSeed[] = [
     id: 'skill-motion-editorial',
     engine: 'editor',
     category: 'cut_skills',
-    name: 'Motion Editorial & Callouts',
+    name: 'Editorial Tipográfico',
     handle: 'motion_editorial',
     metadata: {
-      description: 'Visual de estúdio com título animado, lower-third e selo de destaque em motion graphics.',
-      beginnerLabel: 'Com Motion Graphics',
+      description:
+        'Tipografia cinética direta sobre o vídeo (sem caixas/bordas), linha de destaque animada e contraste calibrado.',
+      beginnerLabel: 'Editorial Tipográfico',
+      editLevel: 'editorial',
       prompt:
-        'Use motion graphics editoriais: hook banner no início, callout badge destacando dado-chave, lower-third limpo, barra de progresso e legendas editoriais.',
+        'Estética editorial limpa: motionTheme=kinetic_type (sem blocos retos nem bordas), jump cuts com micro-fade, punch-in sutil, legenda kinetic_highlight e barra fina de progresso.',
       preset: {
         format: '9:16',
         removeSilences: true,
+        minSilenceSec: 0.45,
+        speechPadSec: 0.08,
         normalizeAudio: true,
         progressBar: true,
         dynamicCaptions: true,
-        captionStyle: 'editorial',
+        motionTheme: 'kinetic_type',
+        captionStyle: 'kinetic_highlight',
+        colorGrade: 'clean_punch',
+        punchInCuts: true,
+        fadeInOut: false,
         accentHex: '#E85D2A',
-        overlays: [
-          { type: 'hook_banner', text: 'EDIÇÃO PROFISSIONAL', subtitle: 'Motion Graphics', startSec: 0, endSec: 2.5 },
-          { type: 'callout_badge', text: 'DESTAQUE', startSec: 1.0, endSec: 3.5 },
-        ],
       },
     },
   },
   {
-    id: 'skill-reels-dinamico',
+    id: 'skill-viral-shorts-916',
     engine: 'editor',
     category: 'cut_skills',
-    name: 'Reels Dinâmico com Trilha',
-    handle: 'reels_dinamico',
+    name: 'Shorts Ritmo Rápido',
+    handle: 'viral_shorts_916',
     metadata: {
-      description: 'Legenda amarela estilo Reels, cortes ágeis e barra de retenção no topo.',
-      beginnerLabel: 'Estilo Reels/TikTok',
+      description:
+        'Cortes ágeis com respiro de 70ms, título tipográfico animado com o nome real do clipe e legenda rítmica.',
+      beginnerLabel: 'Shorts Ritmo Rápido',
+      editLevel: 'dynamic',
       prompt:
-        'Ritmo acelerado para TikTok/Reels em 9:16, legendas pop amarelas palavra-a-palavra, barra de progresso, jump cuts e volume -14 LUFS.',
+        'Ritmo ágil em 9:16 com jump cuts (minSilenceSec=0.40), punch-in alternado, motionTheme=kinetic_type usando o título real do corte (proibido clichês), barra fina e -14 LUFS.',
       preset: {
         format: '9:16',
         removeSilences: true,
+        minSilenceSec: 0.4,
+        speechPadSec: 0.07,
         normalizeAudio: true,
         progressBar: true,
         dynamicCaptions: true,
-        captionStyle: 'pop_yellow',
-        accentHex: '#FACC15',
-        overlays: [
-          { type: 'callout_badge', text: 'ASSISTA ATÉ O FIM', startSec: 0.2, endSec: 2.6 },
-        ],
-      },
-    },
-  },
-  {
-    id: 'skill-roblox-story-viral',
-    engine: 'creator',
-    category: 'creation_skills',
-    name: 'Roblox Parkour Story',
-    handle: 'roblox_story_viral',
-    metadata: {
-      description: 'Roteiro curto de curiosidade/história com narração, legenda pop e título no topo.',
-      beginnerLabel: 'História Roblox',
-      prompt:
-        'Estruture gancho imediato nos 2 primeiros segundos, cenas curtas de alta retenção em 9:16 com narração TTS e legendas pop amarelas.',
-      preset: {
-        format: '9:16',
-        removeSilences: false,
-        normalizeAudio: true,
-        progressBar: true,
-        dynamicCaptions: true,
-        captionStyle: 'pop_yellow',
+        motionTheme: 'kinetic_type',
+        captionStyle: 'kinetic_highlight',
+        colorGrade: 'clean_punch',
+        punchInCuts: true,
+        fadeInOut: false,
         accentHex: '#E85D2A',
         overlays: [
-          { type: 'hook_banner', text: 'VOCÊ NÃO VAI ACREDITAR', startSec: 0, endSec: 2.6 },
+          {
+            type: 'hook_banner',
+            text: '{{TITLE}}',
+            startSec: 0,
+            endSec: 2.4,
+          },
         ],
       },
     },
   },
+
+  // ======================== MODO CRIADOR (5 skills) ========================
   {
     id: 'skill-storytelling-dark',
     engine: 'creator',
     category: 'creation_skills',
-    name: 'Storytelling Cinematográfico',
+    name: 'Storytelling Cinema',
     handle: 'storytelling_dark',
     metadata: {
-      description: 'Narrativa envolvente com visual escuro editorial, títulos grandes e ritmo de suspense.',
-      beginnerLabel: 'Storytelling Dark',
+      description:
+        'Narrativa envolvente com grading moody, títulos serifados com fio fino e legendas discretas.',
+      beginnerLabel: 'Storytelling Cinema',
+      editLevel: 'editorial',
       prompt:
-        'Use atmosfera editorial escura, aberturas com título de capítulo e frases curtas de impacto sincronizadas com barra de progresso.',
+        'Atmosfera cinematográfica com motionTheme=cinema_hairline, colorGrade=moody_cinema, legendas whisper_clean e transições suaves fadeInOut.',
       preset: {
         format: '9:16',
         removeSilences: false,
         normalizeAudio: true,
-        progressBar: true,
+        progressBar: false,
         dynamicCaptions: true,
-        captionStyle: 'editorial',
+        motionTheme: 'cinema_hairline',
+        captionStyle: 'whisper_clean',
+        colorGrade: 'moody_cinema',
+        fadeInOut: true,
         accentHex: '#E85D2A',
-        overlays: [
-          { type: 'chapter_card', text: 'PARTE 01', subtitle: 'A História Real', startSec: 0, endSec: 2.8 },
-        ],
       },
     },
   },
@@ -512,25 +607,51 @@ export const STARTER_SKILLS: StarterSkillSeed[] = [
     id: 'skill-explicador-2d',
     engine: 'creator',
     category: 'creation_skills',
-    name: 'Explicador Motion Graphics',
+    name: 'Explicador Tipográfico',
     handle: 'explicador_2d',
     metadata: {
-      description: 'Gera vídeo explicativo em motion graphics com título, selo de passo e barra de progresso.',
-      beginnerLabel: 'Vídeo Explicativo 2D',
+      description:
+        'Roteiro didático em cenas claras com tipografia cinética sem caixas e barra de leitura fina.',
+      beginnerLabel: 'Explicador Tipográfico',
+      editLevel: 'editorial',
       prompt:
-        'Crie roteiro em 3–4 cenas didáticas com hook banner, callout badges numerados (PASSO 01, PASSO 02...) e lower-third explicativo.',
+        'Estruture em 3–4 cenas objetivas usando motionTheme=kinetic_type, colorGrade=clean_punch, captionStyle=kinetic_highlight e títulos específicos do tema.',
       preset: {
         format: '9:16',
         removeSilences: false,
         normalizeAudio: true,
         progressBar: true,
         dynamicCaptions: true,
-        captionStyle: 'editorial',
+        motionTheme: 'kinetic_type',
+        captionStyle: 'kinetic_highlight',
+        colorGrade: 'clean_punch',
         accentHex: '#3B82F6',
-        overlays: [
-          { type: 'hook_banner', text: 'GUIA RÁPIDO', subtitle: 'Passo a passo', startSec: 0, endSec: 2.6 },
-          { type: 'callout_badge', text: 'PASSO 01', startSec: 0.6, endSec: 3.2 },
-        ],
+      },
+    },
+  },
+  {
+    id: 'skill-roblox-story-viral',
+    engine: 'creator',
+    category: 'creation_skills',
+    name: 'Gameplay Story',
+    handle: 'roblox_story_viral',
+    metadata: {
+      description:
+        'História narrada sobre gameplay com rótulo chanfrado diagonal e legenda de alto contraste limpa.',
+      beginnerLabel: 'Gameplay Story',
+      editLevel: 'dynamic',
+      prompt:
+        'Abertura direta nos primeiros 2s sem clichês, cenas curtas em 9:16 com narração TTS, motionTheme=highlight_slash e legendas kinetic_highlight.',
+      preset: {
+        format: '9:16',
+        removeSilences: false,
+        normalizeAudio: true,
+        progressBar: false,
+        dynamicCaptions: true,
+        motionTheme: 'highlight_slash',
+        captionStyle: 'kinetic_highlight',
+        colorGrade: 'clean_punch',
+        accentHex: '#E85D2A',
       },
     },
   },
@@ -538,19 +659,24 @@ export const STARTER_SKILLS: StarterSkillSeed[] = [
     id: 'style-editorial-escuro',
     engine: 'creator',
     category: 'styles',
-    name: 'Estilo Industrial Escuro',
+    name: 'Visual Cinema Minimal',
     handle: 'estilo_editorial_escuro',
     metadata: {
-      description: 'Paleta grafite #0D0E10 com destaque Laranja Sinal #E85D2A e tipografia técnica limpa.',
-      beginnerLabel: 'Visual Editorial Escuro',
-      prompt: 'Mantenha estética industrial escura (#0D0E10) com destaque laranja (#E85D2A) e legendas limpas.',
+      description:
+        'Tipografia serifada com fio fino, grading filme quente e zero blocos pesados.',
+      beginnerLabel: 'Visual Cinema Minimal',
+      editLevel: 'minimal',
+      prompt:
+        'Use estética cinema minimal: motionTheme=cinema_hairline, colorGrade=film_warm e legendas whisper_clean.',
       preset: {
         format: '9:16',
         removeSilences: false,
         normalizeAudio: true,
-        progressBar: true,
+        progressBar: false,
         dynamicCaptions: true,
-        captionStyle: 'editorial',
+        motionTheme: 'cinema_hairline',
+        captionStyle: 'whisper_clean',
+        colorGrade: 'film_warm',
         accentHex: '#E85D2A',
       },
     },
@@ -559,20 +685,25 @@ export const STARTER_SKILLS: StarterSkillSeed[] = [
     id: 'style-pop-amarelo',
     engine: 'creator',
     category: 'styles',
-    name: 'Estilo Pop Retenção',
+    name: 'Visual Highlight Âmbar',
     handle: 'estilo_pop_amarelo',
     metadata: {
-      description: 'Legendas de alto contraste em amarelo (#FACC15) com leitura instantânea no celular.',
-      beginnerLabel: 'Visual Pop Amarelo',
-      prompt: 'Aplique legendas pop de alto contraste em amarelo (#FACC15) e barra de progresso.',
+      description:
+        'Fita diagonal chanfrada com destaque âmbar #F59E0B e legenda rítmica sem poluição visual.',
+      beginnerLabel: 'Visual Highlight Âmbar',
+      editLevel: 'dynamic',
+      prompt:
+        'Aplique motionTheme=highlight_slash com acento âmbar #F59E0B e captionStyle=kinetic_highlight.',
       preset: {
         format: '9:16',
         removeSilences: false,
         normalizeAudio: true,
-        progressBar: true,
+        progressBar: false,
         dynamicCaptions: true,
-        captionStyle: 'pop_yellow',
-        accentHex: '#FACC15',
+        motionTheme: 'highlight_slash',
+        captionStyle: 'kinetic_highlight',
+        colorGrade: 'clean_punch',
+        accentHex: '#F59E0B',
       },
     },
   },
