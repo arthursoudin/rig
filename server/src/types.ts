@@ -182,11 +182,15 @@ export interface RenderJob {
   updated_at: string;
 }
 
+export type ByoaAuthMode = 'api_key' | 'account' | 'server' | 'cli';
+
 export interface ByoaProviderSetting {
   enabled: boolean;
+  authMode?: ByoaAuthMode;
   apiKey: string;
   model: string;
   baseUrl?: string;
+  cliCommand?: string;
   configured?: boolean;
 }
 
@@ -223,6 +227,7 @@ export interface RigSettings {
     anthropic: ByoaProviderSetting;
     gemini: ByoaProviderSetting;
     openai: ByoaProviderSetting;
+    opencode: ByoaProviderSetting;
     ollama: ByoaProviderSetting;
   };
   subagents: SubagentSetting[];

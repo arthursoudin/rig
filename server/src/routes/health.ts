@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import os from 'node:os';
 import { promisify } from 'node:util';
 import { Router } from 'express';
+import QRCode from 'qrcode';
 import { ENGINE_CONFIG } from '../types.js';
 import type { RouteDeps } from './context.js';
 
@@ -38,6 +39,13 @@ export function getLanAddresses(): string[] {
   return addresses;
 }
 
+function getAllowedLocalUrls(port: number): { lanIps: string[]; lanUrls: string[]; allowed: string[] } {
+  const lanIps = getLanAddresses();
+  const lanUrls = lanIps.map((ip) => `http://${ip}:${port}`);
+  const allowed = [...lanUrls, `http://localhost:${port}`, `http://127.0.0.1:${port}`];
+  return { lanIps, lanUrls, allowed };
+}
+
 export function createHealthRouter(deps: RouteDeps): Router {
   const router = Router();
 
@@ -54,14 +62,18 @@ export function createHealthRouter(deps: RouteDeps): Router {
 
   router.get('/system/status', async (_req, res, next) => {
     try {
-      const [ffmpeg, whisperCpp, whisperPy] = await Promise.all([
-        probeBinary('ffmpeg', ['-version']),
-        probeBinary('whisper-cli', ['--help']),
-        probeBinary('whisper', ['--help']),
-      ]);
+      const [ffmpeg, whisperCpp, whisperPy, claudeCli, geminiCli, codexCli, opencodeCli] =
+        await Promise.all([
+          probeBinary('ffmpeg', ['-version']),
+          probeBinary('whisper-cli', ['--help']),
+          probeBinary('whisper', ['--help']),
+          probeBinary('claude', ['--version']),
+          probeBinary('gemini', ['--version']),
+          probeBinary('codex', ['--version']),
+          probeBinary('opencode', ['--version']),
+        ]);
 
-      const lanIps = getLanAddresses();
-      const lanUrls = lanIps.map((ip) => `http://${ip}:${deps.port}`);
+      const { lanIps, lanUrls } = getAllowedLocalUrls(deps.port);
 
       const counts = {
         conversations: (
@@ -95,12 +107,61 @@ export function createHealthRouter(deps: RouteDeps): Router {
             : whisperPy.available
               ? { available: true, version: whisperPy.version, backend: 'whisper' }
               : { available: false, version: null, backend: null },
+          clis: {
+            claude: claudeCli,
+            gemini: geminiCli,
+            codex: codexCli,
+            opencode: opencodeCli,
+          },
           nodeVersion: process.version,
           platform: process.platform,
           arch: process.arch,
         },
         counts,
         engines: ENGINE_CONFIG,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/system/qr', async (req, res, next) => {
+    try {
+      const { lanUrls, allowed } = getAllowedLocalUrls(deps.port);
+      const requested = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+
+      let targetUrl = lanUrls[0] ?? `http://localhost:${deps.port}`;
+      if (requested) {
+        if (!allowed.includes(requested)) {
+          res.status(400).json({
+            error: 'URL não permitida para pareamento QR local.',
+            allowedUrls: allowed,
+          });
+          return;
+        }
+        targetUrl = requested;
+      }
+
+      const [svg, dataUrl] = await Promise.all([
+        QRCode.toString(targetUrl, {
+          type: 'svg',
+          margin: 2,
+          width: 220,
+          color: { dark: '#0D0E10', light: '#FFFFFF' },
+        }),
+        QRCode.toDataURL(targetUrl, {
+          margin: 2,
+          width: 260,
+          color: { dark: '#0D0E10', light: '#FFFFFF' },
+        }),
+      ]);
+
+      res.json({
+        ok: true,
+        url: targetUrl,
+        lanUrls: lanUrls.length > 0 ? lanUrls : [`http://localhost:${deps.port}`],
+        svg,
+        dataUrl,
       });
     } catch (err) {
       next(err);

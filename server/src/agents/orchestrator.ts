@@ -325,9 +325,11 @@ export class AgentOrchestrator {
 
           const response = await sendByoaChat({
             provider: modelSelection.provider,
+            authMode: modelSelection.authMode,
             model: modelSelection.model,
             apiKey: modelSelection.apiKey,
             baseUrl: modelSelection.baseUrl,
+            cliCommand: modelSelection.cliCommand,
             messages: chatMessages,
             tools: RIG_TOOL_DEFINITIONS,
             signal: controller.signal,

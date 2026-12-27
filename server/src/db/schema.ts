@@ -126,21 +126,36 @@ export const DEFAULT_SETTINGS: RigSettings = {
   byoa_providers: {
     anthropic: {
       enabled: false,
+      authMode: 'api_key',
       apiKey: '',
       model: 'claude-3-7-sonnet',
+      cliCommand: 'claude',
     },
     gemini: {
       enabled: false,
+      authMode: 'api_key',
       apiKey: '',
       model: 'gemini-2.5-flash',
+      cliCommand: 'gemini',
     },
     openai: {
       enabled: false,
+      authMode: 'api_key',
       apiKey: '',
       model: 'gpt-4o-mini',
+      cliCommand: 'codex',
+    },
+    opencode: {
+      enabled: false,
+      authMode: 'cli',
+      apiKey: '',
+      model: '',
+      baseUrl: 'http://127.0.0.1:4096',
+      cliCommand: 'opencode',
     },
     ollama: {
       enabled: false,
+      authMode: 'server',
       apiKey: '',
       model: 'llama3.2',
       baseUrl: 'http://localhost:11434',

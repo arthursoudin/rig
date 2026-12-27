@@ -4,14 +4,15 @@ import {
   CheckCircle2,
   Copy,
   Info,
-  QrCode,
   RefreshCw,
   Save,
   Smartphone,
+  Terminal,
   XCircle,
 } from 'lucide-react';
 import {
   rigApi,
+  type ByoaAuthMode,
   type RigSettings,
   type SettingsPatch,
   type SystemStatusResponse,
@@ -25,24 +26,68 @@ interface AgentsEnginePageProps {
   onToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
-type ProviderKey = 'anthropic' | 'gemini' | 'openai' | 'ollama';
+type ProviderKey = 'anthropic' | 'gemini' | 'openai' | 'opencode' | 'ollama';
 
 const PROVIDER_META: Array<{
   id: ProviderKey;
   label: string;
   subtitle?: string;
-  placeholder: string;
-  isLocal?: boolean;
+  keyPlaceholder?: string;
+  urlPlaceholder?: string;
+  cliDefault?: string;
+  loginHint?: string;
+  modes?: Array<{ id: ByoaAuthMode; label: string }>;
 }> = [
-  { id: 'anthropic', label: 'Anthropic (Claude)', placeholder: 'sk-ant-...' },
-  { id: 'gemini', label: 'Google (Gemini)', placeholder: 'AIzaSy...' },
-  { id: 'openai', label: 'OpenAI', placeholder: 'sk-proj-...' },
+  {
+    id: 'anthropic',
+    label: 'Anthropic (Claude)',
+    keyPlaceholder: 'sk-ant-...',
+    cliDefault: 'claude',
+    loginHint: 'claude login',
+    modes: [
+      { id: 'api_key', label: 'Chave API' },
+      { id: 'account', label: 'Conta (CLI)' },
+    ],
+  },
+  {
+    id: 'gemini',
+    label: 'Google (Gemini)',
+    keyPlaceholder: 'AIzaSy...',
+    cliDefault: 'gemini',
+    loginHint: 'gemini',
+    modes: [
+      { id: 'api_key', label: 'Chave API' },
+      { id: 'account', label: 'Conta (CLI)' },
+    ],
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI (ChatGPT)',
+    keyPlaceholder: 'sk-proj-...',
+    cliDefault: 'codex',
+    loginHint: 'codex login',
+    modes: [
+      { id: 'api_key', label: 'Chave API' },
+      { id: 'account', label: 'Conta (CLI)' },
+    ],
+  },
+  {
+    id: 'opencode',
+    label: 'OpenCode',
+    subtitle: 'CLI headless ou servidor local (porta 4096)',
+    urlPlaceholder: 'http://127.0.0.1:4096',
+    cliDefault: 'opencode',
+    loginHint: 'opencode auth login',
+    modes: [
+      { id: 'cli', label: 'CLI (run)' },
+      { id: 'server', label: 'Servidor' },
+    ],
+  },
   {
     id: 'ollama',
     label: 'Ollama / Local',
     subtitle: 'Servidor na mesma máquina ou LAN',
-    placeholder: 'http://localhost:11434',
-    isLocal: true,
+    urlPlaceholder: 'http://localhost:11434',
   },
 ];
 
@@ -61,10 +106,32 @@ export function AgentsEnginePage({
   >({});
   const [refreshing, setRefreshing] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [qrUrl, setQrUrl] = useState<string>('');
+  const [qrLanUrls, setQrLanUrls] = useState<string[]>([]);
 
   useEffect(() => {
     setProviders(settings.byoa_providers);
   }, [settings.byoa_providers]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await rigApi.getMobileQr(qrUrl || undefined);
+        if (!cancelled) {
+          setQrDataUrl(res.dataUrl);
+          setQrLanUrls(res.lanUrls);
+          if (!qrUrl) setQrUrl(res.url);
+        }
+      } catch {
+        if (!cancelled) setQrDataUrl(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [qrUrl, systemStatus?.port]);
 
   function updateProvider(
     id: ProviderKey,
@@ -95,10 +162,15 @@ export function AgentsEnginePage({
     setTestingProvider(id);
     try {
       const cfg = providers[id];
+      const mode: ByoaAuthMode =
+        cfg.authMode ?? (id === 'ollama' ? 'server' : id === 'opencode' ? 'cli' : 'api_key');
+
       const result = await rigApi.testByoaProvider({
         provider: id,
-        apiKey: id === 'ollama' ? undefined : cfg.apiKey,
-        baseUrl: id === 'ollama' ? cfg.baseUrl : undefined,
+        authMode: mode,
+        apiKey: mode === 'api_key' ? cfg.apiKey : undefined,
+        baseUrl: mode === 'server' ? cfg.baseUrl : undefined,
+        cliCommand: mode === 'account' || mode === 'cli' ? cfg.cliCommand : undefined,
         model: cfg.model,
       });
       setTestResults((prev) => ({
@@ -150,21 +222,24 @@ export function AgentsEnginePage({
     }
   }
 
-  const primaryLanUrl =
-    systemStatus?.lanUrls?.[0] ??
-    `http://localhost:${systemStatus?.port ?? 4080}`;
+  const displayUrls =
+    qrLanUrls.length > 0
+      ? qrLanUrls
+      : systemStatus?.lanUrls && systemStatus.lanUrls.length > 0
+        ? systemStatus.lanUrls
+        : [`http://localhost:${systemStatus?.port ?? 4080}`];
 
   return (
     <div className="h-full overflow-y-auto bg-base">
       <div className="max-w-7xl mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* COLUMN 1: BYOA CONNECTORS */}
+        {/* COLUMN 1: BYOA CONNECTORS (API Key + Account CLI + OpenCode + Ollama) */}
         <section className="space-y-4">
           <div>
             <h1 className="font-mono-tech text-sm font-semibold uppercase tracking-wide text-main">
               Conectores BYOA
             </h1>
             <p className="text-xs text-sec mt-1">
-              Conecte seus próprios modelos via chave de API ou local
+              Use chave de API, conta logada (CLI) ou OpenCode local
             </p>
           </div>
 
@@ -173,9 +248,16 @@ export function AgentsEnginePage({
               const cfg = providers[meta.id];
               const testRes = testResults[meta.id];
               const isTesting = testingProvider === meta.id;
-              const isConfigured = meta.isLocal
-                ? Boolean(cfg.baseUrl?.trim())
-                : Boolean(cfg.configured || (cfg.apiKey && !cfg.apiKey.startsWith('••••')));
+              const mode: ByoaAuthMode =
+                cfg.authMode ??
+                (meta.id === 'ollama' ? 'server' : meta.id === 'opencode' ? 'cli' : 'api_key');
+
+              const isConfigured =
+                mode === 'account' || mode === 'cli'
+                  ? Boolean(cfg.cliCommand?.trim())
+                  : mode === 'server'
+                    ? Boolean(cfg.baseUrl?.trim())
+                    : Boolean(cfg.configured || (cfg.apiKey && !cfg.apiKey.startsWith('••••')));
 
               return (
                 <div
@@ -218,14 +300,61 @@ export function AgentsEnginePage({
                     </div>
                   </div>
 
-                  {meta.isLocal ? (
+                  {/* Mode Switcher: Chave API vs Conta (CLI) / CLI vs Servidor */}
+                  {meta.modes && (
+                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[5px] border border-subtle bg-base">
+                      {meta.modes.map((opt) => {
+                        const selected = mode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => updateProvider(meta.id, { authMode: opt.id })}
+                            className={`py-1 px-2 rounded-[4px] font-mono-tech text-[10px] font-medium cursor-pointer transition-colors ${
+                              selected
+                                ? 'bg-accent-soft text-accent border border-accent/40'
+                                : 'text-sec hover:text-main border border-transparent'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Credential / Endpoint / CLI field */}
+                  {mode === 'account' || mode === 'cli' ? (
+                    <div className="space-y-1">
+                      <div className="relative">
+                        <Terminal
+                          size={12}
+                          className="absolute left-2.5 top-1/2 -translate-y-1/2 text-mut"
+                        />
+                        <input
+                          type="text"
+                          value={cfg.cliCommand ?? meta.cliDefault ?? ''}
+                          onChange={(e) =>
+                            updateProvider(meta.id, { cliCommand: e.target.value })
+                          }
+                          placeholder={meta.cliDefault}
+                          className="rig-input w-full !pl-7 font-mono-tech text-[11px]"
+                        />
+                      </div>
+                      {meta.loginHint && (
+                        <div className="font-mono-tech text-[10px] text-mut">
+                          Login local no terminal: <span className="text-sec">{meta.loginHint}</span>
+                        </div>
+                      )}
+                    </div>
+                  ) : mode === 'server' ? (
                     <input
                       type="url"
                       value={cfg.baseUrl ?? ''}
                       onChange={(e) =>
                         updateProvider(meta.id, { baseUrl: e.target.value })
                       }
-                      placeholder={meta.placeholder}
+                      placeholder={meta.urlPlaceholder}
                       className="rig-input w-full font-mono-tech text-[11px]"
                     />
                   ) : (
@@ -235,7 +364,7 @@ export function AgentsEnginePage({
                       onChange={(e) =>
                         updateProvider(meta.id, { apiKey: e.target.value })
                       }
-                      placeholder={meta.placeholder}
+                      placeholder={meta.keyPlaceholder}
                       className="rig-input w-full font-mono-tech text-[11px]"
                     />
                   )}
@@ -247,7 +376,11 @@ export function AgentsEnginePage({
                       onChange={(e) =>
                         updateProvider(meta.id, { model: e.target.value })
                       }
-                      placeholder="Nome do modelo"
+                      placeholder={
+                        meta.id === 'opencode'
+                          ? 'provider/modelo (opcional)'
+                          : 'Nome do modelo'
+                      }
                       className="rig-input flex-1 min-w-0 font-mono-tech text-[11px]"
                     />
                     <button
@@ -333,18 +466,18 @@ export function AgentsEnginePage({
           </div>
         </section>
 
-        {/* COLUMN 3: LOCAL ENGINE & MOBILE PAIRING */}
+        {/* COLUMN 3: LOCAL ENGINE & REAL MOBILE QR PAIRING */}
         <section className="space-y-4">
           <div>
             <h2 className="font-mono-tech text-sm font-semibold uppercase tracking-wide text-main">
               Motor Local &amp; Celular
             </h2>
             <p className="text-xs text-sec mt-1">
-              Diagnóstico real do servidor e acesso na rede LAN
+              Diagnóstico real do servidor e pareamento QR na rede LAN
             </p>
           </div>
 
-          {/* Hardware Status */}
+          {/* Hardware & CLI Status */}
           <div className="rounded-[6px] border border-subtle bg-panel p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono-tech text-[11px] uppercase text-sec">
@@ -388,7 +521,7 @@ export function AgentsEnginePage({
                 <span className="text-sec">
                   {systemStatus?.hardware.whisper.available
                     ? systemStatus.hardware.whisper.backend ?? 'OK'
-                    : 'Não instalado (usa API OpenAI)'}
+                    : 'Usa API OpenAI'}
                 </span>
               </div>
 
@@ -408,12 +541,46 @@ export function AgentsEnginePage({
               </div>
             </div>
 
+            {systemStatus?.hardware.clis && (
+              <div className="pt-2 border-t border-subtle space-y-1.5">
+                <div className="font-mono-tech text-[10px] uppercase text-mut">
+                  CLIs de Conta Detectadas
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 font-mono-tech text-[10px]">
+                  {(
+                    [
+                      ['claude', systemStatus.hardware.clis.claude],
+                      ['gemini', systemStatus.hardware.clis.gemini],
+                      ['codex', systemStatus.hardware.clis.codex],
+                      ['opencode', systemStatus.hardware.clis.opencode],
+                    ] as const
+                  ).map(([name, info]) => (
+                    <div
+                      key={name}
+                      className="px-2 py-1 rounded border border-subtle bg-elevated flex items-center justify-between"
+                    >
+                      <span className="text-main">{name}</span>
+                      <span
+                        style={{
+                          color: info.available
+                            ? 'var(--status-ok)'
+                            : 'var(--text-muted)',
+                        }}
+                      >
+                        {info.available ? 'OK' : '—'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="pt-2 border-t border-subtle font-mono-tech text-[10px] text-mut">
               Porta ativa: {systemStatus?.port ?? 4080} • Bind: {systemStatus?.host ?? '0.0.0.0'} • Node {systemStatus?.hardware.nodeVersion ?? '—'}
             </div>
           </div>
 
-          {/* Mobile Pairing */}
+          {/* Real Scannable Mobile Pairing QR */}
           <div className="rounded-[6px] border border-subtle bg-panel p-4 space-y-3">
             <div className="flex items-center gap-2">
               <Smartphone size={14} className="text-accent" />
@@ -422,39 +589,61 @@ export function AgentsEnginePage({
               </span>
             </div>
             <p className="text-[11px] text-sec">
-              Abra o endereço abaixo no celular conectado à mesma rede Wi-Fi.
+              Escaneie no celular para controlar o RIG na mesma rede Wi-Fi.
             </p>
 
-            <div className="rounded-[5px] border border-dashed border-strong bg-elevated/60 py-6 px-4 flex flex-col items-center justify-center gap-2 text-center">
-              <QrCode size={44} className="text-mut" />
-              <span className="font-mono-tech text-[10px] text-sec">
-                QR Code real será gerado na Fase 4
-              </span>
+            <div className="flex justify-center py-2">
+              {qrDataUrl ? (
+                <div className="p-2.5 bg-white rounded-[6px] border border-subtle">
+                  <img
+                    src={qrDataUrl}
+                    alt={`QR Code para abrir ${qrUrl}`}
+                    className="w-44 h-44 block"
+                  />
+                </div>
+              ) : (
+                <div className="w-44 h-44 rounded-[6px] border border-dashed border-strong bg-elevated flex items-center justify-center font-mono-tech text-[10px] text-mut text-center px-3">
+                  Gerando QR Code...
+                </div>
+              )}
             </div>
 
-            <div className="space-y-1.5">
-              {(systemStatus?.lanUrls && systemStatus.lanUrls.length > 0
-                ? systemStatus.lanUrls
-                : [primaryLanUrl]
-              ).map((url) => (
-                <div
-                  key={url}
-                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[4px] border border-subtle bg-base"
-                >
-                  <span className="font-mono-tech text-[11px] text-main truncate">
-                    {url}
-                  </span>
+            {displayUrls.length > 1 && (
+              <div className="flex flex-wrap gap-1">
+                {displayUrls.map((url) => (
                   <button
+                    key={url}
                     type="button"
-                    onClick={() => void copyUrl(url)}
-                    className="btn-tactile !p-1 shrink-0"
-                    title="Copiar URL"
-                    aria-label={`Copiar ${url}`}
+                    onClick={() => setQrUrl(url)}
+                    className={`px-2 py-0.5 rounded font-mono-tech text-[10px] border cursor-pointer ${
+                      qrUrl === url
+                        ? 'border-accent bg-accent-soft text-accent'
+                        : 'border-subtle bg-elevated text-sec'
+                    }`}
                   >
-                    {copiedUrl === url ? <Check size={12} /> : <Copy size={12} />}
+                    {url.replace(/^https?:\/\//, '')}
                   </button>
-                </div>
-              ))}
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[4px] border border-subtle bg-base">
+              <span className="font-mono-tech text-[11px] text-main truncate">
+                {qrUrl || displayUrls[0]}
+              </span>
+              <button
+                type="button"
+                onClick={() => void copyUrl(qrUrl || displayUrls[0])}
+                className="btn-tactile !p-1 shrink-0"
+                title="Copiar URL"
+                aria-label="Copiar URL LAN"
+              >
+                {copiedUrl === (qrUrl || displayUrls[0]) ? (
+                  <Check size={12} />
+                ) : (
+                  <Copy size={12} />
+                )}
+              </button>
             </div>
           </div>
         </section>

@@ -1,7 +1,11 @@
-import type { RigSettings } from '../types.js';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import type { ByoaAuthMode, RigSettings } from '../types.js';
 import type { RigToolDefinition } from './tools.js';
 
-export type ByoaProviderId = 'anthropic' | 'gemini' | 'openai' | 'ollama';
+const execFileAsync = promisify(execFile);
+
+export type ByoaProviderId = 'anthropic' | 'gemini' | 'openai' | 'opencode' | 'ollama';
 
 export interface ByoaToolCall {
   id: string;
@@ -26,9 +30,11 @@ export interface ByoaResponse {
 
 export interface ByoaRequestOptions {
   provider: ByoaProviderId;
+  authMode?: ByoaAuthMode;
   model: string;
   apiKey?: string;
   baseUrl?: string;
+  cliCommand?: string;
   messages: ByoaMessage[];
   tools?: ReadonlyArray<RigToolDefinition>;
   signal?: AbortSignal;
@@ -36,9 +42,11 @@ export interface ByoaRequestOptions {
 
 export interface ResolvedModelSelection {
   provider: ByoaProviderId;
+  authMode: ByoaAuthMode;
   model: string;
   apiKey: string;
   baseUrl?: string;
+  cliCommand?: string;
   configured: boolean;
 }
 
@@ -46,17 +54,54 @@ const DEFAULT_BASE_URLS = {
   openai: 'https://api.openai.com/v1',
   anthropic: 'https://api.anthropic.com',
   gemini: 'https://generativelanguage.googleapis.com',
+  opencode: 'http://127.0.0.1:4096',
   ollama: 'http://localhost:11434',
 } as const;
 
+const DEFAULT_CLI_COMMANDS: Record<ByoaProviderId, string> = {
+  anthropic: 'claude',
+  gemini: 'gemini',
+  openai: 'codex',
+  opencode: 'opencode',
+  ollama: 'ollama',
+};
+
+const LOGIN_HINTS: Record<ByoaProviderId, string> = {
+  anthropic: 'claude login',
+  gemini: 'gemini',
+  openai: 'codex login',
+  opencode: 'opencode auth login',
+  ollama: 'ollama serve',
+};
+
+const SAFE_CLI_RE = /^[a-zA-Z0-9._/@:\\-]+$/;
+
 function isProviderId(val: string): val is ByoaProviderId {
-  return val === 'anthropic' || val === 'gemini' || val === 'openai' || val === 'ollama';
+  return (
+    val === 'anthropic' ||
+    val === 'gemini' ||
+    val === 'openai' ||
+    val === 'opencode' ||
+    val === 'ollama'
+  );
+}
+
+function effectiveAuthMode(provider: ByoaProviderId, mode?: ByoaAuthMode): ByoaAuthMode {
+  if (mode) return mode;
+  if (provider === 'ollama') return 'server';
+  if (provider === 'opencode') return 'cli';
+  return 'api_key';
 }
 
 function isProviderUsable(provider: ByoaProviderId, settings: RigSettings): boolean {
   const cfg = settings.byoa_providers[provider];
   if (!cfg || !cfg.enabled) return false;
-  if (provider === 'ollama') {
+  const mode = effectiveAuthMode(provider, cfg.authMode);
+  if (mode === 'account' || mode === 'cli') {
+    const cmd = (cfg.cliCommand || DEFAULT_CLI_COMMANDS[provider]).trim();
+    return Boolean(cmd && SAFE_CLI_RE.test(cmd));
+  }
+  if (provider === 'ollama' || mode === 'server') {
     return Boolean(cfg.baseUrl?.trim());
   }
   return Boolean(cfg.apiKey?.trim());
@@ -83,23 +128,27 @@ export function parseModelSelection(
     const cfg = settings.byoa_providers[requestedProvider];
     return {
       provider: requestedProvider,
+      authMode: effectiveAuthMode(requestedProvider, cfg.authMode),
       model: requestedModel || cfg.model,
       apiKey: cfg.apiKey,
       baseUrl: cfg.baseUrl,
+      cliCommand: cfg.cliCommand || DEFAULT_CLI_COMMANDS[requestedProvider],
       configured: true,
     };
   }
 
   // Fallback to any enabled and configured provider
-  const order: ByoaProviderId[] = ['anthropic', 'gemini', 'openai', 'ollama'];
+  const order: ByoaProviderId[] = ['anthropic', 'gemini', 'openai', 'opencode', 'ollama'];
   for (const id of order) {
     if (isProviderUsable(id, settings)) {
       const cfg = settings.byoa_providers[id];
       return {
         provider: id,
+        authMode: effectiveAuthMode(id, cfg.authMode),
         model: cfg.model,
         apiKey: cfg.apiKey,
         baseUrl: cfg.baseUrl,
+        cliCommand: cfg.cliCommand || DEFAULT_CLI_COMMANDS[id],
         configured: true,
       };
     }
@@ -109,9 +158,11 @@ export function parseModelSelection(
   const cfg = settings.byoa_providers[fallbackProvider];
   return {
     provider: fallbackProvider,
+    authMode: effectiveAuthMode(fallbackProvider, cfg.authMode),
     model: requestedModel || cfg.model,
     apiKey: cfg.apiKey,
     baseUrl: cfg.baseUrl,
+    cliCommand: cfg.cliCommand || DEFAULT_CLI_COMMANDS[fallbackProvider],
     configured: false,
   };
 }
@@ -132,6 +183,298 @@ function safeParseArgs(raw: unknown): Record<string, unknown> {
     }
   }
   return {};
+}
+
+function buildTextPrompt(
+  messages: ByoaMessage[],
+  tools?: ReadonlyArray<RigToolDefinition>
+): string {
+  const sections: string[] = [];
+
+  if (tools && tools.length > 0) {
+    const toolSummary = tools
+      .map(
+        (t) =>
+          `- ${t.name}(${Object.keys(t.parameters.properties).join(', ')}): ${t.description}`
+      )
+      .join('\n');
+    sections.push(
+      [
+        'PROTOCOLO DE FERRAMENTAS RIG:',
+        'Se precisar executar uma ferramenta do RIG, responda com um ou mais blocos exatamente neste formato:',
+        '```rig-tool',
+        '{"name":"nome_da_ferramenta","arguments":{...}}',
+        '```',
+        'Ferramentas disponíveis:',
+        toolSummary,
+      ].join('\n')
+    );
+  }
+
+  for (const msg of messages) {
+    if (msg.role === 'system') {
+      sections.push(`[SISTEMA]\n${msg.content}`);
+    } else if (msg.role === 'user') {
+      sections.push(`[USUÁRIO]\n${msg.content}`);
+    } else if (msg.role === 'assistant') {
+      sections.push(`[AGENTE]\n${msg.content}`);
+    } else if (msg.role === 'tool') {
+      sections.push(`[RESULTADO_FERRAMENTA:${msg.toolName || 'tool'}]\n${msg.content}`);
+    }
+  }
+
+  return sections.join('\n\n');
+}
+
+function extractRigToolFences(text: string): {
+  cleanContent: string;
+  toolCalls: ByoaToolCall[];
+} {
+  const toolCalls: ByoaToolCall[] = [];
+  const fenceRe = /```rig-tool\s*([\s\S]*?)```/gi;
+  const cleanContent = text
+    .replace(fenceRe, (_full, inner: string) => {
+      try {
+        const parsed = JSON.parse(inner.trim()) as {
+          name?: string;
+          arguments?: Record<string, unknown>;
+        };
+        if (parsed?.name && typeof parsed.name === 'string') {
+          toolCalls.push({
+            id: `fence_${toolCalls.length}_${Date.now()}`,
+            name: parsed.name,
+            arguments: safeParseArgs(parsed.arguments),
+          });
+          return '';
+        }
+      } catch {
+        // Leave unparseable blocks intact
+      }
+      return _full;
+    })
+    .trim();
+
+  return { cleanContent, toolCalls };
+}
+
+function runCliProcess(
+  command: string,
+  args: string[],
+  signal?: AbortSignal
+): Promise<string> {
+  if (!SAFE_CLI_RE.test(command)) {
+    return Promise.reject(new Error(`Comando CLI inválido: "${command}".`));
+  }
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, NO_COLOR: '1' },
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let aborted = false;
+
+    const timer = setTimeout(() => {
+      aborted = true;
+      child.kill('SIGTERM');
+      setTimeout(() => {
+        if (!child.killed) child.kill('SIGKILL');
+      }, 1000).unref();
+    }, 120_000);
+    timer.unref?.();
+
+    const onAbort = () => {
+      aborted = true;
+      child.kill('SIGTERM');
+      setTimeout(() => {
+        if (!child.killed) child.kill('SIGKILL');
+      }, 1000).unref();
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+      } else {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    }
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf-8');
+    });
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf-8');
+      if (stderr.length > 16_000) stderr = stderr.slice(-16_000);
+    });
+
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      reject(
+        new Error(
+          `Não foi possível executar "${command}". Verifique se está instalado no PATH (${err.message}).`
+        )
+      );
+    });
+
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (aborted) {
+        const abortErr = new Error('Execução CLI cancelada.');
+        abortErr.name = 'AbortError';
+        reject(abortErr);
+        return;
+      }
+      if (code !== 0) {
+        const detail = (stderr || stdout).trim().slice(-300);
+        reject(new Error(`CLI "${command}" saiu com código ${code}: ${detail}`));
+        return;
+      }
+      resolve(stdout.trim());
+    });
+  });
+}
+
+async function callAccountCli(options: ByoaRequestOptions): Promise<ByoaResponse> {
+  const cmd = (options.cliCommand || DEFAULT_CLI_COMMANDS[options.provider]).trim();
+  const prompt = buildTextPrompt(options.messages, options.tools);
+  const model = options.model.trim();
+  let args: string[];
+
+  if (options.provider === 'anthropic') {
+    args = ['-p', prompt, '--output-format', 'text'];
+    if (model && model !== 'default') {
+      args.push('--model', model);
+    }
+  } else if (options.provider === 'gemini') {
+    args = ['-p', prompt];
+    if (model && model !== 'default') {
+      args.push('-m', model);
+    }
+  } else if (options.provider === 'openai') {
+    args = ['exec'];
+    if (model && model !== 'default') {
+      args.push('-m', model);
+    }
+    args.push(prompt);
+  } else if (options.provider === 'opencode') {
+    // IMPORTANT: OpenCode `run` takes the prompt as a positional arg; `-p` means --password.
+    args = ['run'];
+    if (model && model !== 'default') {
+      args.push('-m', model);
+    }
+    args.push(prompt);
+  } else {
+    throw new Error(`Modo conta/CLI não suportado para '${options.provider}'.`);
+  }
+
+  const output = await runCliProcess(cmd, args, options.signal);
+  const { cleanContent, toolCalls } = extractRigToolFences(output);
+
+  return {
+    content: cleanContent,
+    toolCalls,
+    provider: options.provider,
+    model: model || cmd,
+  };
+}
+
+function parseOpenCodeModelRef(
+  raw: string
+): { providerID: string; modelID: string } | undefined {
+  const slashIdx = raw.indexOf('/');
+  if (slashIdx > 0 && slashIdx < raw.length - 1) {
+    return {
+      providerID: raw.slice(0, slashIdx).trim(),
+      modelID: raw.slice(slashIdx + 1).trim(),
+    };
+  }
+  return undefined;
+}
+
+async function callOpenCodeServer(options: ByoaRequestOptions): Promise<ByoaResponse> {
+  const baseUrl = (options.baseUrl || DEFAULT_BASE_URLS.opencode).replace(/\/+$/, '');
+  const prompt = buildTextPrompt(options.messages, options.tools);
+
+  const authHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (options.apiKey?.trim()) {
+    authHeaders.Authorization = `Bearer ${options.apiKey.trim()}`;
+  }
+
+  const sessionRes = await fetch(`${baseUrl}/session`, {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ title: 'RIG Session' }),
+    signal: options.signal,
+  });
+
+  if (sessionRes.status === 404) {
+    // Graceful fallback if the server exposes an OpenAI-compatible chat endpoint
+    return callOpenAi({
+      ...options,
+      baseUrl: `${baseUrl}/v1`,
+      provider: 'opencode',
+    });
+  }
+
+  if (!sessionRes.ok) {
+    const errText = await sessionRes.text().catch(() => '');
+    throw new Error(`OpenCode server HTTP ${sessionRes.status}: ${errText.slice(0, 240)}`);
+  }
+
+  const sessionData = (await sessionRes.json()) as { id?: string };
+  if (!sessionData?.id) {
+    throw new Error('OpenCode server não retornou um ID de sessão.');
+  }
+
+  const messageBody: Record<string, unknown> = {
+    parts: [{ type: 'text', text: prompt }],
+  };
+  const modelRef = options.model ? parseOpenCodeModelRef(options.model) : undefined;
+  if (modelRef) {
+    messageBody.model = modelRef;
+  }
+
+  const msgRes = await fetch(
+    `${baseUrl}/session/${encodeURIComponent(sessionData.id)}/message`,
+    {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify(messageBody),
+      signal: options.signal,
+    }
+  );
+
+  if (!msgRes.ok) {
+    const errText = await msgRes.text().catch(() => '');
+    throw new Error(`OpenCode message HTTP ${msgRes.status}: ${errText.slice(0, 240)}`);
+  }
+
+  const msgJson = (await msgRes.json()) as {
+    content?: string;
+    parts?: Array<{ type?: string; text?: string }>;
+    info?: { content?: string };
+  };
+
+  const partsText = (msgJson.parts ?? [])
+    .filter((p) => p.type === 'text' && typeof p.text === 'string')
+    .map((p) => p.text!)
+    .join('\n');
+
+  const rawText = (partsText || msgJson.content || msgJson.info?.content || '').trim();
+  const { cleanContent, toolCalls } = extractRigToolFences(rawText);
+
+  return {
+    content: cleanContent,
+    toolCalls,
+    provider: 'opencode',
+    model: options.model || 'opencode-server',
+  };
 }
 
 async function callOpenAi(options: ByoaRequestOptions): Promise<ByoaResponse> {
@@ -177,19 +520,21 @@ async function callOpenAi(options: ByoaRequestOptions): Promise<ByoaResponse> {
     }));
   }
 
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (options.apiKey?.trim()) {
+    headers.Authorization = `Bearer ${options.apiKey.trim()}`;
+  }
+
   const res = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${options.apiKey || ''}`,
-    },
+    headers,
     body: JSON.stringify(body),
     signal: options.signal,
   });
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`OpenAI HTTP ${res.status}: ${errText.slice(0, 260)}`);
+    throw new Error(`${options.provider} HTTP ${res.status}: ${errText.slice(0, 260)}`);
   }
 
   const data = (await res.json()) as {
@@ -216,7 +561,7 @@ async function callOpenAi(options: ByoaRequestOptions): Promise<ByoaResponse> {
   return {
     content: msg?.content ?? '',
     toolCalls,
-    provider: 'openai',
+    provider: options.provider,
     model: options.model,
   };
 }
@@ -498,7 +843,6 @@ async function callOllama(options: ByoaRequestOptions): Promise<ByoaResponse> {
     signal: options.signal,
   });
 
-  // Some local Ollama models reject tools with HTTP 400; retry without tools
   if (res.status === 400 && options.tools && options.tools.length > 0) {
     const errText = await res.text().catch(() => '');
     if (/does not support tools|tool/i.test(errText)) {
@@ -545,6 +889,16 @@ async function callOllama(options: ByoaRequestOptions): Promise<ByoaResponse> {
 }
 
 export async function sendByoaChat(options: ByoaRequestOptions): Promise<ByoaResponse> {
+  const mode = effectiveAuthMode(options.provider, options.authMode);
+
+  if (mode === 'account' || mode === 'cli') {
+    return callAccountCli(options);
+  }
+
+  if (options.provider === 'opencode') {
+    return callOpenCodeServer(options);
+  }
+
   switch (options.provider) {
     case 'openai':
       return callOpenAi(options);
@@ -559,8 +913,10 @@ export async function sendByoaChat(options: ByoaRequestOptions): Promise<ByoaRes
 
 export async function testByoaProvider(options: {
   provider: ByoaProviderId;
+  authMode?: ByoaAuthMode;
   apiKey?: string;
   baseUrl?: string;
+  cliCommand?: string;
   model?: string;
 }): Promise<{
   ok: boolean;
@@ -570,11 +926,74 @@ export async function testByoaProvider(options: {
   models?: string[];
 }> {
   const started = Date.now();
+  const mode = effectiveAuthMode(options.provider, options.authMode);
+
+  // Account / CLI mode verification
+  if (mode === 'account' || mode === 'cli') {
+    const cmd = (options.cliCommand || DEFAULT_CLI_COMMANDS[options.provider]).trim();
+    if (!cmd || !SAFE_CLI_RE.test(cmd)) {
+      return {
+        ok: false,
+        status: 400,
+        latencyMs: 0,
+        message: `Comando CLI inválido: "${cmd}".`,
+      };
+    }
+
+    try {
+      const { stdout, stderr } = await execFileAsync(cmd, ['--version'], {
+        timeout: 5000,
+      });
+      const version = (stdout || stderr || '').trim().split('\n')[0] || 'instalada';
+      return {
+        ok: true,
+        status: 200,
+        latencyMs: Date.now() - started,
+        message: `CLI pronta (${version}) — usa sua conta logada localmente (${LOGIN_HINTS[options.provider]}).`,
+      };
+    } catch {
+      return {
+        ok: false,
+        status: 404,
+        latencyMs: Date.now() - started,
+        message: `CLI "${cmd}" não encontrada no PATH. Instale e faça login via "${LOGIN_HINTS[options.provider]}".`,
+      };
+    }
+  }
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   timeout.unref?.();
 
   try {
+    if (options.provider === 'opencode') {
+      const base = (options.baseUrl || DEFAULT_BASE_URLS.opencode).replace(/\/+$/, '');
+      const headers: Record<string, string> = {};
+      if (options.apiKey?.trim()) {
+        headers.Authorization = `Bearer ${options.apiKey.trim()}`;
+      }
+      for (const ep of ['/global/health', '/project/current', '/config']) {
+        const res = await fetch(`${base}${ep}`, { headers, signal: controller.signal }).catch(
+          () => null
+        );
+        if (res && res.ok) {
+          const latencyMs = Date.now() - started;
+          return {
+            ok: true,
+            status: res.status,
+            latencyMs,
+            message: `Servidor OpenCode conectado (${latencyMs}ms via ${ep}).`,
+          };
+        }
+      }
+      return {
+        ok: false,
+        status: 503,
+        latencyMs: Date.now() - started,
+        message: `Servidor OpenCode indisponível em ${base}. Rode "opencode serve".`,
+      };
+    }
+
     let url = '';
     const headers: Record<string, string> = {};
 
@@ -587,7 +1006,7 @@ export async function testByoaProvider(options: {
           ok: false,
           status: 400,
           latencyMs: 0,
-          message: 'Informe uma chave de API OpenAI.',
+          message: 'Informe uma chave de API OpenAI ou mude para o modo Conta (CLI).',
         };
       }
       url = `${DEFAULT_BASE_URLS.openai}/models`;
@@ -598,7 +1017,7 @@ export async function testByoaProvider(options: {
           ok: false,
           status: 400,
           latencyMs: 0,
-          message: 'Informe uma chave de API Anthropic.',
+          message: 'Informe uma chave de API Anthropic ou mude para o modo Conta (CLI).',
         };
       }
       url = `${DEFAULT_BASE_URLS.anthropic}/v1/models`;
@@ -610,7 +1029,7 @@ export async function testByoaProvider(options: {
           ok: false,
           status: 400,
           latencyMs: 0,
-          message: 'Informe uma chave de API Gemini.',
+          message: 'Informe uma chave de API Gemini ou mude para o modo Conta (CLI).',
         };
       }
       url = `${DEFAULT_BASE_URLS.gemini}/v1beta/models?key=${encodeURIComponent(options.apiKey.trim())}`;

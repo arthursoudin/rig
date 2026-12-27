@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Folder, MessageCircle, Save, UploadCloud, Webhook } from 'lucide-react';
-import type { RigSettings, SettingsPatch } from '../api/client';
+import {
+  rigApi,
+  type RigSettings,
+  type SettingsPatch,
+  type TelegramBotStatus,
+} from '../api/client';
 
 interface AutomationsPageProps {
   settings: RigSettings;
@@ -41,12 +46,34 @@ export function AutomationsPage({
   const [usernameInput, setUsernameInput] = useState(settings.telegram.botUsername);
   const [webhookInput, setWebhookInput] = useState(settings.connectors.webhookUrl);
   const [saving, setSaving] = useState(false);
+  const [testingBot, setTestingBot] = useState(false);
+  const [testingWebhook, setTestingWebhook] = useState(false);
+  const [botStatus, setBotStatus] = useState<TelegramBotStatus | null>(null);
+  const [webhookResult, setWebhookResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     setTokenInput(settings.telegram.botToken);
     setUsernameInput(settings.telegram.botUsername);
     setWebhookInput(settings.connectors.webhookUrl);
   }, [settings.telegram.botToken, settings.telegram.botUsername, settings.connectors.webhookUrl]);
+
+  async function refreshBotStatus() {
+    try {
+      const status = await rigApi.getTelegramStatus();
+      setBotStatus(status);
+    } catch {
+      // Ignore transient status fetch failure
+    }
+  }
+
+  useEffect(() => {
+    void refreshBotStatus();
+    const timer = setInterval(() => void refreshBotStatus(), 5000);
+    return () => clearInterval(timer);
+  }, []);
 
   async function saveTelegram() {
     setSaving(true);
@@ -58,6 +85,7 @@ export function AutomationsPage({
         },
       });
       setEditingToken(false);
+      await refreshBotStatus();
       onToast('Configuração do Bot do Telegram salva.', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erro ao salvar token.', 'error');
@@ -66,19 +94,55 @@ export function AutomationsPage({
     }
   }
 
+  async function handleTestBot() {
+    setTestingBot(true);
+    try {
+      const res = await rigApi.testTelegramBot(tokenInput);
+      onToast(res.message, res.ok ? 'success' : 'error');
+      if (res.ok && res.username) {
+        setUsernameInput(res.username);
+      }
+      await refreshBotStatus();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erro ao testar bot.', 'error');
+    } finally {
+      setTestingBot(false);
+    }
+  }
+
+  async function handleTestWebhook() {
+    setTestingWebhook(true);
+    try {
+      const res = await rigApi.testWebhook(webhookInput.trim());
+      setWebhookResult({ ok: res.ok, message: res.message });
+      onToast(res.message, res.ok ? 'success' : 'error');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Erro ao testar webhook.';
+      setWebhookResult({ ok: false, message });
+      onToast(message, 'error');
+    } finally {
+      setTestingWebhook(false);
+    }
+  }
+
   async function patchQuiet(patch: SettingsPatch, feedback?: string) {
     try {
       await onPatchSettings(patch);
+      if (patch.telegram) {
+        await refreshBotStatus();
+      }
       if (feedback) onToast(feedback, 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erro ao salvar.', 'error');
     }
   }
 
-  const tgConnected = settings.telegram.enabled && Boolean(settings.telegram.configured);
-  const displayUsername = settings.telegram.botUsername
-    ? `@${settings.telegram.botUsername}`
-    : '@RigVideoBot';
+  const tgConnected = Boolean(botStatus?.active);
+  const displayUsername = botStatus?.botUsername
+    ? `@${botStatus.botUsername}`
+    : settings.telegram.botUsername
+      ? `@${settings.telegram.botUsername}`
+      : '@RigVideoBot';
 
   return (
     <div className="h-full overflow-y-auto bg-base">
@@ -98,18 +162,22 @@ export function AutomationsPage({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-mono-tech">
                 <span
-                  className="w-2 h-2 rounded-full"
+                  className={`w-2 h-2 rounded-full ${tgConnected ? 'pulse-dot' : ''}`}
                   style={{
                     backgroundColor: tgConnected
                       ? 'var(--status-ok)'
-                      : 'var(--status-warn)',
+                      : botStatus?.lastError
+                        ? 'var(--status-err)'
+                        : 'var(--status-warn)',
                   }}
                 />
                 <span className={tgConnected ? 'text-main' : 'text-sec'}>
                   {tgConnected
-                    ? `Configurado • ${displayUsername}`
+                    ? `Conectado • ${displayUsername}`
                     : settings.telegram.configured
-                      ? `Pausado • ${displayUsername}`
+                      ? settings.telegram.enabled
+                        ? `Reconectando • ${displayUsername}`
+                        : `Pausado • ${displayUsername}`
                       : 'Desconectado — configure o BOT_TOKEN'}
                 </span>
               </div>
@@ -126,18 +194,27 @@ export function AutomationsPage({
               />
             </div>
 
+            {botStatus?.lastError && (
+              <div
+                className="font-mono-tech text-[10px] break-words"
+                style={{ color: 'var(--status-err)' }}
+              >
+                {botStatus.lastError}
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <label className="text-[11px] font-mono-tech uppercase text-sec block">
                 BOT_TOKEN
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   type={editingToken ? 'text' : 'password'}
                   value={tokenInput}
                   disabled={!editingToken}
                   onChange={(e) => setTokenInput(e.target.value)}
                   placeholder="Cole o token gerado pelo @BotFather"
-                  className="rig-input flex-1 min-w-0 font-mono-tech disabled:opacity-75"
+                  className="rig-input flex-1 min-w-[160px] font-mono-tech disabled:opacity-75"
                 />
                 {editingToken ? (
                   <button
@@ -157,6 +234,14 @@ export function AutomationsPage({
                     Editar
                   </button>
                 )}
+                <button
+                  type="button"
+                  disabled={testingBot}
+                  onClick={() => void handleTestBot()}
+                  className="btn-tactile shrink-0"
+                >
+                  {testingBot ? 'Testando...' : 'Testar Bot'}
+                </button>
               </div>
               {editingToken && (
                 <input
@@ -194,44 +279,64 @@ export function AutomationsPage({
             </div>
           </div>
 
-          {/* Telegram Remote Preview Panel */}
+          {/* Live Telegram Activity / Guide */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono-tech text-[10px] uppercase tracking-wider text-sec">
                 CHAT DO TELEGRAM // {displayUsername}
               </span>
               <span className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded border border-subtle bg-elevated text-sec">
-                Integração ativa na Fase 4
+                {tgConnected ? 'Long-polling ativo' : 'Aguardando token'}
               </span>
             </div>
 
-            <div className="rounded-[5px] border border-subtle bg-base p-4 space-y-3 text-xs">
+            <div className="rounded-[5px] border border-subtle bg-base p-4 space-y-3 text-xs max-h-64 overflow-y-auto">
               <div className="flex items-center gap-2 text-sec pb-2 border-b border-subtle">
                 <MessageCircle size={13} className="text-accent" />
                 <span className="font-medium text-main">{displayUsername}</span>
                 <span>• Controle Remoto</span>
               </div>
 
-              <div className="ml-auto max-w-[80%] rounded-[5px] border border-subtle bg-elevated px-3 py-2 text-main">
-                Corta os 3 melhores trechos desse podcast
-              </div>
+              {botStatus && botStatus.recentActivity.length > 0 ? (
+                botStatus.recentActivity.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className={`rounded-[5px] border px-3 py-2 max-w-[88%] ${
+                      entry.direction === 'in'
+                        ? 'ml-auto border-subtle bg-elevated text-main'
+                        : 'border-subtle bg-panel text-sec'
+                    }`}
+                  >
+                    <div className="whitespace-pre-wrap break-words">{entry.text}</div>
+                    <div className="font-mono-tech text-[9px] text-mut mt-1">
+                      {new Date(entry.timestamp).toLocaleTimeString('pt-BR')}
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <>
+                  <div className="ml-auto max-w-[80%] rounded-[5px] border border-subtle bg-elevated px-3 py-2 text-main">
+                    Corta os 3 melhores trechos desse podcast
+                  </div>
 
-              <div className="max-w-[88%] rounded-[5px] border border-subtle bg-panel p-3 space-y-2">
-                <div className="text-sec">
-                  Processando no PC Local... Prévia enviada com botões interativos:
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="py-1.5 rounded-[4px] border border-subtle bg-elevated text-center text-sec font-mono-tech text-[11px]">
-                    Aprovar
+                  <div className="max-w-[88%] rounded-[5px] border border-subtle bg-panel p-3 space-y-2">
+                    <div className="text-sec">
+                      Envie vídeo ou comando ao bot. Ele responde com botões interativos:
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="py-1.5 rounded-[4px] border border-subtle bg-elevated text-center text-sec font-mono-tech text-[11px]">
+                        Aprovar
+                      </div>
+                      <div className="py-1.5 rounded-[4px] border border-subtle bg-elevated text-center text-sec font-mono-tech text-[11px]">
+                        Ajustar
+                      </div>
+                    </div>
                   </div>
-                  <div className="py-1.5 rounded-[4px] border border-subtle bg-elevated text-center text-sec font-mono-tech text-[11px]">
-                    Ajustar
-                  </div>
-                </div>
-              </div>
+                </>
+              )}
 
               <div className="font-mono-tech text-[10px] text-mut pt-1">
-                Comandos previstos: /status, /fluxos, /ajuda
+                Comandos disponíveis: /status, /fluxos, /ajuda
               </div>
             </div>
           </div>
@@ -373,14 +478,22 @@ export function AutomationsPage({
             <label className="text-[11px] font-mono-tech text-sec block">
               URL de Endpoint / MCP Host
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 type="url"
                 value={webhookInput}
                 onChange={(e) => setWebhookInput(e.target.value)}
                 placeholder="https://api.meuservico.com/v1/rig-webhook"
-                className="rig-input flex-1 min-w-0 font-mono-tech"
+                className="rig-input flex-1 min-w-[180px] font-mono-tech"
               />
+              <button
+                type="button"
+                disabled={testingWebhook}
+                onClick={() => void handleTestWebhook()}
+                className="btn-tactile shrink-0"
+              >
+                {testingWebhook ? 'Testando...' : 'Testar'}
+              </button>
               <button
                 type="button"
                 onClick={() =>
@@ -395,8 +508,18 @@ export function AutomationsPage({
                 <span>Salvar</span>
               </button>
             </div>
+            {webhookResult && (
+              <div
+                className="font-mono-tech text-[10px]"
+                style={{
+                  color: webhookResult.ok ? 'var(--status-ok)' : 'var(--status-err)',
+                }}
+              >
+                {webhookResult.message}
+              </div>
+            )}
             <p className="text-[11px] text-mut">
-              Receba alertas de renderização ou conecte ferramentas externas via protocolo MCP.
+              Receba alertas reais ao concluir ou falhar renderizações no RIG.
             </p>
           </div>
         </section>

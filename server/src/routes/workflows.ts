@@ -310,6 +310,92 @@ export function createWorkflowsRouter(deps: RouteDeps): Router {
     }
   });
 
+  router.post('/:id/run', async (req, res, next) => {
+    try {
+      const wfRow = deps.db
+        .prepare(`SELECT * FROM workflows WHERE id = ?`)
+        .get(req.params.id) as WorkflowRow | undefined;
+      if (!wfRow) {
+        res.status(404).json({ error: 'Fluxo não encontrado.' });
+        return;
+      }
+
+      const parsed = z
+        .object({
+          conversationId: z.string().trim().min(1).optional(),
+          args: z.string().max(2000).optional(),
+          model: z.string().trim().max(160).optional(),
+        })
+        .parse(req.body ?? {});
+
+      let conversation: Conversation | undefined;
+      if (parsed.conversationId) {
+        conversation = deps.db
+          .prepare(`SELECT * FROM conversations WHERE id = ?`)
+          .get(parsed.conversationId) as Conversation | undefined;
+        if (!conversation) {
+          res.status(404).json({ error: 'Conversa não encontrada.' });
+          return;
+        }
+        if (conversation.engine !== wfRow.engine) {
+          res.status(400).json({
+            error: `Este fluxo pertence ao motor '${wfRow.engine}', não '${conversation.engine}'.`,
+          });
+          return;
+        }
+      } else {
+        const convId = crypto.randomUUID();
+        const now = new Date().toISOString();
+        const defaultSubmode = wfRow.engine === 'editor' ? 'shorts' : 'roblox';
+        deps.db
+          .prepare(
+            `INSERT INTO conversations (id, engine, title, submode, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)`
+          )
+          .run(convId, wfRow.engine, wfRow.name, defaultSubmode, now, now);
+        conversation = deps.db
+          .prepare(`SELECT * FROM conversations WHERE id = ?`)
+          .get(convId) as Conversation;
+      }
+
+      const startedAt = Date.now();
+      const prompt = parsed.args?.trim()
+        ? `${wfRow.slash_command} ${parsed.args.trim()}`
+        : wfRow.slash_command;
+
+      const chatResult = await deps.orchestrator.runChat({
+        conversationId: conversation.id,
+        content: prompt,
+        model: parsed.model,
+      });
+
+      const elapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+      const updatedWfRow = deps.db
+        .prepare(`SELECT * FROM workflows WHERE id = ?`)
+        .get(wfRow.id) as WorkflowRow;
+      const nextAvg =
+        updatedWfRow.avg_duration_sec === null
+          ? elapsedSec
+          : Math.round((updatedWfRow.avg_duration_sec + elapsedSec) / 2);
+      deps.db
+        .prepare(`UPDATE workflows SET avg_duration_sec = ?, updated_at = ? WHERE id = ?`)
+        .run(nextAvg, new Date().toISOString(), wfRow.id);
+
+      const finalWf = deps.db
+        .prepare(`SELECT * FROM workflows WHERE id = ?`)
+        .get(wfRow.id) as WorkflowRow;
+
+      res.status(201).json({
+        conversation,
+        userMessage: chatResult.userMessage,
+        agentMessage: chatResult.agentMessage,
+        workflow: mapWorkflowRow(finalWf),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.delete('/:id', (req, res) => {
     const info = deps.db.prepare(`DELETE FROM workflows WHERE id = ?`).run(req.params.id);
     if (info.changes === 0) {

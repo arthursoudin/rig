@@ -6,9 +6,27 @@ interface SseClient {
   heartbeat: NodeJS.Timeout;
 }
 
+export type EventListener = (payload: unknown) => void;
+
 export class EventBus {
   private clients = new Map<number, SseClient>();
+  private listeners = new Map<string, Set<EventListener>>();
   private nextId = 1;
+
+  on(event: string, listener: EventListener): () => void {
+    let set = this.listeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(event, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+      if (set && set.size === 0) {
+        this.listeners.delete(event);
+      }
+    };
+  }
 
   subscribe(req: Request, res: Response): void {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -45,6 +63,17 @@ export class EventBus {
         continue;
       }
       this.writeEvent(client.res, event, payload);
+    }
+
+    const set = this.listeners.get(event);
+    if (set) {
+      for (const listener of set) {
+        try {
+          listener(payload);
+        } catch (err) {
+          console.error(`[RIG EventBus listener error on "${event}"]`, err);
+        }
+      }
     }
   }
 

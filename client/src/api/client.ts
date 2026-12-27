@@ -74,10 +74,13 @@ export const ACCENT_OPTIONS: ReadonlyArray<{
   { id: 'studio-red', label: 'Vermelho Estúdio', hex: '#EF4444' },
 ];
 
+export type ByoaAuthMode = 'api_key' | 'account' | 'server' | 'cli';
+
 export const MODEL_OPTIONS: ReadonlyArray<{ id: string; label: string }> = [
-  { id: 'anthropic:claude-3-7-sonnet', label: 'Claude 3.7' },
-  { id: 'gemini:gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
-  { id: 'openai:gpt-4.1', label: 'GPT-4.1' },
+  { id: 'anthropic:claude-3-7-sonnet', label: 'Claude' },
+  { id: 'gemini:gemini-2.5-pro', label: 'Gemini' },
+  { id: 'openai:gpt-4.1', label: 'ChatGPT (OpenAI)' },
+  { id: 'opencode:default', label: 'OpenCode' },
   { id: 'ollama:qwen2.5', label: 'Local (Ollama)' },
 ];
 
@@ -99,6 +102,12 @@ export interface SystemStatusResponse {
   hardware: {
     ffmpeg: { available: boolean; version: string | null };
     whisper: { available: boolean; version: string | null; backend: string | null };
+    clis?: {
+      claude: { available: boolean; version: string | null };
+      gemini: { available: boolean; version: string | null };
+      codex: { available: boolean; version: string | null };
+      opencode: { available: boolean; version: string | null };
+    };
     nodeVersion: string;
     platform: string;
     arch: string;
@@ -115,9 +124,11 @@ export interface SystemStatusResponse {
 
 export interface ByoaProviderSetting {
   enabled: boolean;
+  authMode?: ByoaAuthMode;
   apiKey: string;
   model: string;
   baseUrl?: string;
+  cliCommand?: string;
   configured?: boolean;
 }
 
@@ -138,6 +149,23 @@ export interface TelegramSetting {
   configured?: boolean;
 }
 
+export interface TelegramActivityEntry {
+  id: string;
+  direction: 'in' | 'out';
+  chatId: number;
+  text: string;
+  timestamp: string;
+}
+
+export interface TelegramBotStatus {
+  active: boolean;
+  configured: boolean;
+  enabled: boolean;
+  botUsername: string;
+  lastError: string | null;
+  recentActivity: TelegramActivityEntry[];
+}
+
 export interface ConnectorsSetting {
   googleDrive: { enabled: boolean; folder: string };
   youtube: { enabled: boolean; uploadAsDraft: boolean };
@@ -154,6 +182,7 @@ export interface RigSettings {
     anthropic: ByoaProviderSetting;
     gemini: ByoaProviderSetting;
     openai: ByoaProviderSetting;
+    opencode: ByoaProviderSetting;
     ollama: ByoaProviderSetting;
   };
   subagents: SubagentSetting[];
@@ -170,6 +199,7 @@ export interface SettingsPatch {
     anthropic?: Partial<ByoaProviderSetting>;
     gemini?: Partial<ByoaProviderSetting>;
     openai?: Partial<ByoaProviderSetting>;
+    opencode?: Partial<ByoaProviderSetting>;
     ollama?: Partial<ByoaProviderSetting>;
   };
   subagents?: SubagentSetting[];
@@ -612,9 +642,11 @@ export const rigApi = {
     ),
 
   testByoaProvider: (payload: {
-    provider: 'anthropic' | 'gemini' | 'openai' | 'ollama';
+    provider: 'anthropic' | 'gemini' | 'openai' | 'opencode' | 'ollama';
+    authMode?: ByoaAuthMode;
     apiKey?: string;
     baseUrl?: string;
+    cliCommand?: string;
     model?: string;
   }) =>
     requestJson<{
@@ -626,6 +658,54 @@ export const rigApi = {
     }>('/api/agents/test-provider', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  getMobileQr: (url?: string) =>
+    requestJson<{
+      ok: boolean;
+      url: string;
+      lanUrls: string[];
+      svg: string;
+      dataUrl: string;
+    }>(url ? `/api/system/qr?url=${encodeURIComponent(url)}` : '/api/system/qr'),
+
+  runWorkflow: (
+    id: string,
+    payload?: { conversationId?: string; args?: string; model?: string }
+  ) =>
+    requestJson<{
+      conversation: Conversation;
+      userMessage: Message;
+      agentMessage: Message;
+      workflow: Workflow;
+    }>(`/api/workflows/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  getTelegramStatus: () =>
+    requestJson<TelegramBotStatus>('/api/integrations/telegram/status'),
+
+  testTelegramBot: (botToken?: string) =>
+    requestJson<{
+      ok: boolean;
+      username?: string;
+      firstName?: string;
+      message: string;
+    }>('/api/integrations/telegram/test', {
+      method: 'POST',
+      body: JSON.stringify(botToken ? { botToken } : {}),
+    }),
+
+  testWebhook: (webhookUrl?: string) =>
+    requestJson<{
+      ok: boolean;
+      status: number;
+      latencyMs: number;
+      message: string;
+    }>('/api/integrations/webhook/test', {
+      method: 'POST',
+      body: JSON.stringify(webhookUrl ? { webhookUrl } : {}),
     }),
 };
 

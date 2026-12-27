@@ -21,7 +21,7 @@ const queueWorker = new RenderQueueWorker({
   events,
 });
 
-const { app } = createApp({
+const { app, telegram } = createApp({
   db,
   storageDir: STORAGE_DIR,
   clientDistDir: CLIENT_DIST_DIR,
@@ -32,6 +32,7 @@ const { app } = createApp({
 });
 
 queueWorker.start();
+void telegram.syncFromSettings();
 
 const server = app.listen(PORT, HOST, () => {
   const lanIps = getLanAddresses();
@@ -55,6 +56,7 @@ function shutdown(signal: string): void {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`\n[RIG] Encerrando servidor (${signal})...`);
+  void telegram.stop();
   queueWorker.stop();
   events.closeAll();
   server.close(() => {

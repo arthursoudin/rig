@@ -61,6 +61,7 @@ export function readRawSettings(db: Database.Database): RigSettings {
       anthropic: { ...DEFAULT_SETTINGS.byoa_providers.anthropic, ...storedProviders.anthropic },
       gemini: { ...DEFAULT_SETTINGS.byoa_providers.gemini, ...storedProviders.gemini },
       openai: { ...DEFAULT_SETTINGS.byoa_providers.openai, ...storedProviders.openai },
+      opencode: { ...DEFAULT_SETTINGS.byoa_providers.opencode, ...storedProviders.opencode },
       ollama: { ...DEFAULT_SETTINGS.byoa_providers.ollama, ...storedProviders.ollama },
     },
     subagents: safeJsonParse(map.get('subagents'), DEFAULT_SETTINGS.subagents),
@@ -86,11 +87,21 @@ export function readRawSettings(db: Database.Database): RigSettings {
   };
 }
 
-function maskProvider(p: ByoaProviderSetting): ByoaProviderSetting {
+function isProviderConfigured(p: ByoaProviderSetting, isOllama = false): boolean {
+  if (p.authMode === 'account' || p.authMode === 'cli') {
+    return Boolean(p.cliCommand?.trim());
+  }
+  if (isOllama || p.authMode === 'server') {
+    return Boolean(p.baseUrl?.trim());
+  }
+  return Boolean(p.apiKey?.trim());
+}
+
+function maskProvider(p: ByoaProviderSetting, isOllama = false): ByoaProviderSetting {
   return {
     ...p,
     apiKey: p.apiKey ? maskSecret(p.apiKey) : '',
-    configured: Boolean(p.apiKey),
+    configured: isProviderConfigured(p, isOllama),
   };
 }
 
@@ -101,7 +112,8 @@ export function toPublicSettings(raw: RigSettings): RigSettings {
       anthropic: maskProvider(raw.byoa_providers.anthropic),
       gemini: maskProvider(raw.byoa_providers.gemini),
       openai: maskProvider(raw.byoa_providers.openai),
-      ollama: maskProvider(raw.byoa_providers.ollama),
+      opencode: maskProvider(raw.byoa_providers.opencode),
+      ollama: maskProvider(raw.byoa_providers.ollama, true),
     },
     telegram: {
       ...raw.telegram,

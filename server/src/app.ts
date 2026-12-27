@@ -6,10 +6,12 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import multer from 'multer';
 import { ZodError } from 'zod';
 import { AgentOrchestrator } from './agents/orchestrator.js';
+import { TelegramIntegration } from './integrations/telegram.js';
 import type { RenderQueueWorker } from './media/queueWorker.js';
 import { createAgentsRouter } from './routes/agents.js';
 import { createConversationsRouter } from './routes/conversations.js';
 import { createHealthRouter } from './routes/health.js';
+import { createIntegrationsRouter } from './routes/integrations.js';
 import { createLibraryRouter } from './routes/library.js';
 import { createPreferencesRouter } from './routes/preferences.js';
 import { createQueueRouter } from './routes/queue.js';
@@ -25,12 +27,15 @@ export interface CreateAppOptions {
   clientDistDir?: string;
   events?: EventBus;
   queueWorker?: RenderQueueWorker;
+  telegram?: TelegramIntegration;
+  telegramApiBaseUrl?: string;
 }
 
 export interface CreatedApp {
   app: express.Express;
   events: EventBus;
   orchestrator: AgentOrchestrator;
+  telegram: TelegramIntegration;
 }
 
 export function createApp(options: CreateAppOptions): CreatedApp {
@@ -41,6 +46,16 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     events,
     queueWorker: options.queueWorker,
   });
+  const telegram =
+    options.telegram ??
+    new TelegramIntegration({
+      db: options.db,
+      storageDir: options.storageDir,
+      events,
+      orchestrator,
+      apiBaseUrl: options.telegramApiBaseUrl,
+    });
+
   const deps = {
     db: options.db,
     storageDir: options.storageDir,
@@ -49,6 +64,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     port: options.port,
     orchestrator,
     queueWorker: options.queueWorker,
+    telegram,
   };
 
   const app = express();
@@ -70,6 +86,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
 
   app.use('/api', createHealthRouter(deps));
   app.use('/api/agents', createAgentsRouter(deps));
+  app.use('/api/integrations', createIntegrationsRouter(deps));
   app.use('/api/conversations', createConversationsRouter(deps));
   app.use('/api/library', createLibraryRouter(deps));
   app.use('/api/preferences', createPreferencesRouter(deps));
@@ -138,5 +155,5 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     });
   });
 
-  return { app, events, orchestrator };
+  return { app, events, orchestrator, telegram };
 }

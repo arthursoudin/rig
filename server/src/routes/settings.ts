@@ -16,9 +16,11 @@ import type { RouteDeps } from './context.js';
 const providerPatchSchema = z
   .object({
     enabled: z.boolean().optional(),
+    authMode: z.enum(['api_key', 'account', 'server', 'cli']).optional(),
     apiKey: z.string().max(500).optional(),
     model: z.string().trim().max(160).optional(),
     baseUrl: z.string().trim().max(300).optional(),
+    cliCommand: z.string().trim().max(200).optional(),
   })
   .optional();
 
@@ -40,6 +42,7 @@ const patchSettingsSchema = z.object({
       anthropic: providerPatchSchema,
       gemini: providerPatchSchema,
       openai: providerPatchSchema,
+      opencode: providerPatchSchema,
       ollama: providerPatchSchema,
     })
     .optional(),
@@ -121,6 +124,14 @@ export function createSettingsRouter(deps: RouteDeps): Router {
               parsed.byoa_providers?.openai?.apiKey
             ),
           },
+          opencode: {
+            ...current.byoa_providers.opencode,
+            ...parsed.byoa_providers?.opencode,
+            apiKey: mergeSecret(
+              current.byoa_providers.opencode.apiKey,
+              parsed.byoa_providers?.opencode?.apiKey
+            ),
+          },
           ollama: {
             ...current.byoa_providers.ollama,
             ...parsed.byoa_providers?.ollama,
@@ -168,6 +179,10 @@ export function createSettingsRouter(deps: RouteDeps): Router {
         }
       });
       tx();
+
+      if (parsed.telegram !== undefined) {
+        void deps.telegram?.syncFromSettings();
+      }
 
       const publicSettings = toPublicSettings(nextSettings);
       deps.events.emit('settings:updated', publicSettings);

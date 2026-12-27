@@ -6,9 +6,11 @@ import { isMaskedValue, readRawSettings } from '../services/settingsStore.js';
 import type { RouteDeps } from './context.js';
 
 const testProviderSchema = z.object({
-  provider: z.enum(['anthropic', 'gemini', 'openai', 'ollama']),
+  provider: z.enum(['anthropic', 'gemini', 'openai', 'opencode', 'ollama']),
+  authMode: z.enum(['api_key', 'account', 'server', 'cli']).optional(),
   apiKey: z.string().max(500).optional(),
   baseUrl: z.string().trim().max(300).optional(),
+  cliCommand: z.string().trim().max(200).optional(),
   model: z.string().trim().max(160).optional(),
 });
 
@@ -31,15 +33,19 @@ export function createAgentsRouter(deps: RouteDeps): Router {
           : saved.apiKey;
       const effectiveBaseUrl = parsed.baseUrl?.trim() || saved.baseUrl;
       const effectiveModel = parsed.model?.trim() || saved.model;
+      const effectiveAuthMode = parsed.authMode ?? saved.authMode;
+      const effectiveCliCommand = parsed.cliCommand?.trim() || saved.cliCommand;
 
       const result = await testByoaProvider({
         provider: parsed.provider,
+        authMode: effectiveAuthMode,
         apiKey: effectiveKey,
         baseUrl: effectiveBaseUrl,
+        cliCommand: effectiveCliCommand,
         model: effectiveModel,
       });
 
-      res.status(result.ok ? 200 : 200).json(result);
+      res.status(200).json(result);
     } catch (err) {
       next(err);
     }
