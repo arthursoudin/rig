@@ -21,6 +21,7 @@ import {
   type EngineId,
   type EngineMeta,
   type LibraryItem,
+  type UiMode,
 } from '../api/client';
 
 export interface CategoryBucket {
@@ -31,6 +32,7 @@ export interface CategoryBucket {
 interface SidebarProps {
   activeEngine: EngineId;
   engineMeta: EngineMeta;
+  uiMode?: UiMode;
   libraryBuckets: Record<string, CategoryBucket>;
   conversations: Conversation[];
   activeConversationId: string | null;
@@ -54,6 +56,7 @@ function getItemIcon(item: LibraryItem) {
 export function Sidebar({
   activeEngine,
   engineMeta,
+  uiMode = 'simple',
   libraryBuckets,
   conversations,
   activeConversationId,
@@ -67,6 +70,7 @@ export function Sidebar({
 }: SidebarProps) {
   // Always start collapsed by default and reset on engine switch
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const isSimple = uiMode === 'simple';
 
   useEffect(() => {
     setExpanded(new Set());
@@ -96,7 +100,7 @@ export function Sidebar({
             onNewConversation();
             onCloseMobile();
           }}
-          className="btn-tactile w-full justify-center"
+          className={`${isSimple ? 'btn-accent' : 'btn-tactile'} w-full justify-center`}
         >
           <Plus size={14} />
           <span>Nova Conversa</span>
@@ -113,13 +117,15 @@ export function Sidebar({
 
       {/* Scrollable Middle */}
       <div className="flex-1 overflow-y-auto p-3 space-y-4">
-        {/* Engine-exclusive Libraries */}
+        {/* Engine-exclusive Libraries (collapsed by default, max 5 visible + modal) */}
         <div>
           <div className="flex items-center justify-between mb-2 px-1">
             <span className="text-[10px] font-mono-tech uppercase tracking-wider text-mut">
-              BIBLIOTECAS // {activeEngine === 'editor' ? 'EDITOR' : 'CRIADOR'}
+              {isSimple
+                ? 'Arquivos'
+                : `BIBLIOTECAS // ${activeEngine === 'editor' ? 'EDITOR' : 'CRIADOR'}`}
             </span>
-            <span className="text-[10px] font-mono-tech text-mut">máx 5</span>
+            {!isSimple && <span className="text-[10px] font-mono-tech text-mut">máx 5</span>}
           </div>
 
           <div className="space-y-1.5">
@@ -132,9 +138,9 @@ export function Sidebar({
               return (
                 <div
                   key={cat.id}
-                  className="rounded-[5px] border border-subtle bg-elevated overflow-hidden"
+                  className="rounded-[9px] border-[1.5px] border-subtle bg-elevated overflow-hidden"
                 >
-                  <div className="flex items-center justify-between gap-1 px-2 py-1.5 hover-elevated">
+                  <div className="flex items-center justify-between gap-1 px-2.5 py-1.5 hover-elevated">
                     <button
                       type="button"
                       onClick={() => toggleCategory(cat.id)}
@@ -161,7 +167,7 @@ export function Sidebar({
                           onOpenLibraryModal(cat.id);
                           onCloseMobile();
                         }}
-                        className="p-0.5 rounded text-sec hover:text-accent cursor-pointer"
+                        className="p-0.5 rounded-[5px] text-sec hover:text-accent cursor-pointer"
                         title={`Adicionar ou gerenciar ${cat.label}`}
                         aria-label={`Gerenciar ${cat.label}`}
                       >
@@ -179,7 +185,7 @@ export function Sidebar({
                             onOpenLibraryModal(cat.id);
                             onCloseMobile();
                           }}
-                          className="w-full px-2 py-1.5 rounded-[4px] text-[11px] text-mut hover:text-main hover-elevated flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="w-full px-2 py-1.5 rounded-[7px] text-[11px] text-mut hover:text-main hover-elevated flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <FolderOpen size={12} />
                           <span>Vazio — enviar item</span>
@@ -193,7 +199,7 @@ export function Sidebar({
                               onInsertHandle(item);
                               onCloseMobile();
                             }}
-                            className="w-full px-2 py-1.5 rounded-[4px] text-left hover-elevated flex items-center justify-between gap-2 cursor-pointer group"
+                            className="w-full px-2 py-1.5 rounded-[7px] text-left hover-elevated flex items-center justify-between gap-2 cursor-pointer group"
                             title={`Inserir @${item.handle} no chat`}
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
@@ -202,9 +208,11 @@ export function Sidebar({
                                 {item.name}
                               </span>
                             </div>
-                            <span className="font-mono-tech text-[10px] text-mut group-hover:text-accent shrink-0 truncate max-w-[82px]">
-                              @{item.handle}
-                            </span>
+                            {!isSimple && (
+                              <span className="font-mono-tech text-[10px] text-mut group-hover:text-accent shrink-0 truncate max-w-[82px]">
+                                @{item.handle}
+                              </span>
+                            )}
                           </button>
                         ))
                       )}
@@ -216,7 +224,7 @@ export function Sidebar({
                             onOpenLibraryModal(cat.id);
                             onCloseMobile();
                           }}
-                          className="w-full mt-1 px-2 py-1 rounded-[4px] border border-subtle bg-elevated hover-elevated text-[11px] font-mono-tech text-accent cursor-pointer text-center"
+                          className="w-full mt-1 px-2 py-1 rounded-[7px] border border-subtle bg-elevated hover-elevated text-[11px] font-mono-tech text-accent cursor-pointer text-center"
                         >
                           + mais ({remaining})
                         </button>
@@ -229,9 +237,9 @@ export function Sidebar({
                             onOpenLibraryModal(cat.id);
                             onCloseMobile();
                           }}
-                          className="w-full mt-0.5 px-2 py-1 rounded-[4px] text-[10px] font-mono-tech text-mut hover:text-main cursor-pointer text-center"
+                          className="w-full mt-0.5 px-2 py-1 rounded-[7px] text-[10px] font-mono-tech text-mut hover:text-main cursor-pointer text-center"
                         >
-                          Gerenciar biblioteca
+                          Gerenciar
                         </button>
                       )}
                     </div>
@@ -246,7 +254,7 @@ export function Sidebar({
         <div className="pt-3 border-t border-subtle">
           <div className="flex items-center justify-between mb-2 px-1">
             <span className="text-[10px] font-mono-tech uppercase tracking-wider text-mut">
-              CONVERSAS RECENTES
+              {isSimple ? 'Conversas' : 'CONVERSAS RECENTES'}
             </span>
             <span className="text-[10px] font-mono-tech text-mut">
               {conversations.length}
@@ -254,8 +262,8 @@ export function Sidebar({
           </div>
 
           {conversations.length === 0 ? (
-            <div className="px-2 py-3 rounded-[5px] border border-dashed border-subtle text-center text-[11px] text-mut">
-              Nenhuma conversa neste motor ainda.
+            <div className="px-2 py-3 rounded-[9px] border border-dashed border-subtle text-center text-[11px] text-mut">
+              Nenhuma conversa ainda.
             </div>
           ) : (
             <div className="space-y-1">
@@ -264,7 +272,7 @@ export function Sidebar({
                 return (
                   <div
                     key={conv.id}
-                    className={`group rounded-[5px] border flex items-center justify-between gap-1 px-2 py-1.5 transition-colors ${
+                    className={`group rounded-[9px] border-[1.5px] flex items-center justify-between gap-1 px-2.5 py-1.5 transition-colors ${
                       active
                         ? 'border-accent bg-accent-soft'
                         : 'border-transparent hover:border-subtle hover-elevated'
@@ -287,19 +295,21 @@ export function Sidebar({
                           {conv.title}
                         </span>
                       </div>
-                      <div className="flex items-center gap-1.5 mt-0.5 pl-[18px] text-[10px] font-mono-tech text-sec">
-                        <span className="truncate">
-                          {submodeLabelMap.get(conv.submode) ?? conv.submode}
-                        </span>
-                        <span>•</span>
-                        <span>{conv.message_count ?? 0} msg</span>
-                      </div>
+                      {!isSimple && (
+                        <div className="flex items-center gap-1.5 mt-0.5 pl-[18px] text-[10px] font-mono-tech text-sec">
+                          <span className="truncate">
+                            {submodeLabelMap.get(conv.submode) ?? conv.submode}
+                          </span>
+                          <span>•</span>
+                          <span>{conv.message_count ?? 0} msg</span>
+                        </div>
+                      )}
                     </button>
 
                     <button
                       type="button"
                       onClick={() => onDeleteConversation(conv.id)}
-                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-mut hover:text-[var(--status-err)] cursor-pointer transition-opacity shrink-0"
+                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[6px] text-mut hover:text-[var(--status-err)] cursor-pointer transition-opacity shrink-0"
                       title="Excluir conversa"
                       aria-label={`Excluir conversa ${conv.title}`}
                     >
@@ -315,13 +325,15 @@ export function Sidebar({
 
       {/* Footer */}
       <div className="p-2.5 border-t border-subtle flex items-center justify-between text-[11px] text-sec shrink-0">
-        <span className="font-mono-tech truncate">RIG v0.1 • BYOA</span>
+        <span className="font-mono-tech text-[10px] text-mut truncate">
+          {isSimple ? 'Local • BYOA' : 'RIG v0.1 • BYOA'}
+        </span>
         <button
           type="button"
           onClick={onOpenSettings}
-          className="hover:text-main font-mono-tech text-[10px] underline cursor-pointer"
+          className="hover:text-main text-[11px] font-medium cursor-pointer"
         >
-          Configurar
+          Ajustes
         </button>
       </div>
     </div>

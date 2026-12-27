@@ -4,20 +4,27 @@ import {
   BookmarkPlus,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Circle,
   Copy,
   Edit3,
+  Film,
   Paperclip,
   RotateCcw,
+  Scissors,
   Send,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Trash2,
   Upload,
   X,
   XCircle,
 } from 'lucide-react';
+import { RigBotAvatar } from './RigBotAvatar';
 import {
+  isVideoItem,
   MODEL_OPTIONS,
   type CaptionSize,
   type Conversation,
@@ -248,6 +255,8 @@ export function ChatWorkspace({
   const [showSaveFlow, setShowSaveFlow] = useState(false);
   const [showPrefsBar, setShowPrefsBar] = useState(false);
   const [expandedAdvancedPlanIds, setExpandedAdvancedPlanIds] = useState<Record<string, boolean>>({});
+  const [expandedTaskMsgIds, setExpandedTaskMsgIds] = useState<Record<string, boolean>>({});
+  const [showSimpleExtras, setShowSimpleExtras] = useState(false);
   const [flowName, setFlowName] = useState('');
   const [flowSlash, setFlowSlash] = useState('');
   const [flowDesc, setFlowDesc] = useState('');
@@ -257,6 +266,7 @@ export function ChatWorkspace({
   const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const dragDepthRef = useRef(0);
+  const isSimple = uiMode === 'simple';
 
   const skillRecipes = useMemo(() => {
     const rank = (item: LibraryItem): number => {
@@ -281,8 +291,10 @@ export function ChatWorkspace({
   }, [libraryItems]);
 
   useEffect(() => {
-    feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, conversation?.id]);
+    if (messages.length > 0 || sending) {
+      feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages.length, sending, conversation?.id]);
 
   useEffect(() => {
     if (conversation) {
@@ -485,7 +497,7 @@ export function ChatWorkspace({
         </div>
       )}
 
-      {/* Compact Session Strip */}
+      {/* Compact Session Strip — ultra clean in Simple mode */}
       <div className="h-10 px-3 sm:px-6 border-b border-subtle bg-panel/60 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           {conversation && editingTitle ? (
@@ -509,51 +521,57 @@ export function ChatWorkspace({
             >
               {conversation
                 ? conversation.title
-                : `Nova Sessão — ${engineMeta.label}`}
+                : isSimple
+                  ? 'Nova conversa'
+                  : `Nova Sessão — ${engineMeta.label}`}
             </button>
           )}
-          <span className="hidden sm:inline-flex font-mono-tech text-[10px] px-1.5 py-0.5 rounded border border-subtle bg-elevated text-sec shrink-0">
+          <span className="hidden sm:inline-flex font-mono-tech text-[10px] px-2 py-0.5 rounded-full border border-subtle bg-elevated text-sec shrink-0">
             {submodeLabel}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowPrefsBar((prev) => !prev)}
-            className={`btn-tactile !py-1 !px-2 font-mono-tech text-[10px] shrink-0 ${
-              showPrefsBar ? '!border-accent !text-accent !bg-accent-soft' : ''
-            }`}
-            title="Abrir Modo Preferências rápido"
-          >
-            <SlidersHorizontal size={12} />
-            <span className="hidden sm:inline">Preferências</span>
-          </button>
-
-          {conversation && (
+        {(!isSimple || messages.length > 0) && (
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                setFlowName(conversation.title);
-                setFlowSlash(
-                  `/${conversation.title
-                    .normalize('NFD')
-                    .replace(/[\u0300-\u036f]/g, '')
-                    .toLowerCase()
-                    .replace(/[^a-z0-9]+/g, '-')
-                    .replace(/^-+|-+$/g, '')
-                    .slice(0, 32) || 'meu-fluxo'}`
-                );
-                setShowSaveFlow((prev) => !prev);
-              }}
-              className="btn-tactile !py-1 !px-2 font-mono-tech text-[10px] shrink-0"
-              title="Salvar esta conversa como fluxo reutilizável (/)"
+              onClick={() => setShowPrefsBar((prev) => !prev)}
+              className={`btn-tactile !py-1 !px-2 font-mono-tech text-[10px] shrink-0 ${
+                showPrefsBar ? '!border-accent !text-accent !bg-accent-soft' : ''
+              }`}
+              title="Abrir Modo Preferências rápido"
             >
-              <BookmarkPlus size={12} />
-              <span className="hidden sm:inline">Salvar como Fluxo</span>
+              <SlidersHorizontal size={12} />
+              <span className="hidden sm:inline">Preferências</span>
             </button>
-          )}
-        </div>
+
+            {conversation && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFlowName(conversation.title);
+                  setFlowSlash(
+                    `/${conversation.title
+                      .normalize('NFD')
+                      .replace(/[\u0300-\u036f]/g, '')
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, '-')
+                      .replace(/^-+|-+$/g, '')
+                      .slice(0, 32) || 'meu-fluxo'}`
+                  );
+                  setShowSaveFlow((prev) => !prev);
+                }}
+                className="btn-tactile !py-1 !px-2 font-mono-tech text-[10px] shrink-0"
+                title="Salvar esta conversa como fluxo reutilizável (/)"
+              >
+                <BookmarkPlus size={12} />
+                <span className="hidden sm:inline">
+                  {isSimple ? 'Salvar fluxo' : 'Salvar como Fluxo'}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Collapsible Fast Preferences Mode Bar */}
@@ -626,179 +644,388 @@ export function ChatWorkspace({
       )}
 
       {/* Messages Feed */}
-      <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-5 space-y-5">
+      <div
+        className={`flex-1 overflow-y-auto px-3 sm:px-6 py-5 space-y-5 ${
+          messages.length === 0 && isSimple ? 'bg-studio-dots' : ''
+        }`}
+      >
         {messages.length === 0 ? (
-          <div className="max-w-3xl mx-auto py-6 sm:py-8 space-y-5">
-            <div className="space-y-1.5">
-              <div className="font-mono-tech text-[11px] uppercase tracking-wider text-accent">
-                {engineMeta.label} // Pronto
-              </div>
-              <h2 className="text-lg font-semibold text-main tracking-tight">
-                {activeEngine === 'editor'
-                  ? 'Qual vídeo vamos cortar ou lapidar hoje?'
-                  : 'Qual vídeo vamos criar do zero hoje?'}
-              </h2>
-              <p className="text-xs text-sec leading-relaxed">
-                Arraste um vídeo aqui, configure seu jeito no Modo Preferências ou use{' '}
-                <span className="font-mono-tech px-1 py-0.5 rounded bg-elevated border border-subtle text-main">@</span> e{' '}
-                <span className="font-mono-tech px-1 py-0.5 rounded bg-elevated border border-subtle text-main">/</span>. Todo plano passa pela sua aprovação antes de renderizar.
-              </p>
-            </div>
+          isSimple ? (
+            (() => {
+              const recentVideos = libraryItems.filter(isVideoItem).slice(0, 2);
+              const firstHandle = recentVideos[0] ? `@${recentVideos[0].handle}` : '';
+              const simpleActions =
+                activeEngine === 'editor'
+                  ? [
+                      {
+                        icon: <Scissors size={16} className="text-accent" />,
+                        title: 'Cortar silêncios',
+                        desc: 'Remove pausas e deixa o ritmo ágil',
+                        prompt: firstHandle
+                          ? `Tira os silêncios de ${firstHandle} e monta um corte ágil`
+                          : 'Quero tirar os silêncios do meu vídeo e deixar o ritmo ágil',
+                      },
+                      {
+                        icon: <Film size={16} className="text-accent" />,
+                        title: 'Virar Shorts 9:16',
+                        desc: 'Enquadra na vertical com legendas limpas',
+                        prompt: firstHandle
+                          ? `Transforma ${firstHandle} em 1 Short 9:16 com legendas limpas`
+                          : 'Quero transformar meu vídeo em Shorts 9:16 com legendas limpas',
+                      },
+                      {
+                        icon: <Sparkles size={16} className="text-accent" />,
+                        title: 'Limpar áudio e cor',
+                        desc: 'Edição invisível e natural, sem exageros',
+                        prompt: firstHandle
+                          ? `Melhora a voz e a cor de ${firstHandle} mantendo natural`
+                          : 'Quero limpar o áudio e ajustar a cor de forma natural',
+                      },
+                    ]
+                  : [
+                      {
+                        icon: <Film size={16} className="text-accent" />,
+                        title: 'Gameplay / Roblox',
+                        desc: 'Roteiro rápido e corte vertical 9:16',
+                        prompt: 'Crie um roteiro curto de gameplay em 9:16 com ritmo ágil',
+                      },
+                      {
+                        icon: <Sparkles size={16} className="text-accent" />,
+                        title: 'Storytelling',
+                        desc: 'Cenas narradas com visual editorial limpo',
+                        prompt: 'Monte uma história de 45s dividida em cenas visuais limpas',
+                      },
+                      {
+                        icon: <Upload size={16} className="text-accent" />,
+                        title: 'Card / Cena Flow',
+                        desc: 'Gera capas e storyboards no Flow local',
+                        prompt: 'Crie um card de abertura editorial para meu próximo vídeo',
+                      },
+                    ];
 
-            {/* New Cards: Modo Preferências & Aprender com Vídeo (Sub-Agentes) */}
-            <PreferencesModeCard
-              activeEngine={activeEngine}
-              libraryItems={libraryItems}
-              onSavePreferencesBatch={onSavePreferencesBatch}
-              onStartPreferencesChat={() => void onSendMessage('/preferencias')}
-              onLearnVideoStyle={onLearnVideoStyle}
-              onForgeSkill={onForgeSkill}
-              onUseHandle={(handle) => {
-                onDraftChange(`Aplique @${handle} neste vídeo e monte o plano.`);
-                textareaRef.current?.focus();
-              }}
-            />
+              return (
+                <div className="max-w-xl mx-auto py-4 sm:py-6 space-y-4">
+                  {/* Friendly RigBot Hero */}
+                  <div className="flex flex-col items-center text-center gap-2">
+                    <RigBotAvatar size={46} mood="idle" />
+                    <div className="space-y-1">
+                      <h2 className="text-xl sm:text-2xl font-semibold text-main tracking-tight">
+                        {activeEngine === 'editor'
+                          ? 'Qual vídeo vamos editar hoje?'
+                          : 'O que vamos criar do zero?'}
+                      </h2>
+                      <p className="text-xs sm:text-sm text-sec">
+                        Arraste seu vídeo aqui ou escolha um atalho abaixo.
+                      </p>
+                    </div>
+                  </div>
 
-            {/* 3-step layperson guide */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div className="rounded-[5px] border border-subtle bg-panel p-2.5 space-y-0.5">
-                <div className="font-mono-tech text-[10px] text-accent font-semibold">
-                  1. SOLTE UM VÍDEO
-                </div>
-                <div className="text-[11px] text-sec">
-                  Arraste direto no chat ou clique no clipe abaixo.
-                </div>
-              </div>
-              <div className="rounded-[5px] border border-subtle bg-panel p-2.5 space-y-0.5">
-                <div className="font-mono-tech text-[10px] text-accent font-semibold">
-                  2. ESCOLHA UMA RECEITA
-                </div>
-                <div className="text-[11px] text-sec">
-                  Aplica cortes, legendas e motion com 1 clique.
-                </div>
-              </div>
-              <div className="rounded-[5px] border border-subtle bg-panel p-2.5 space-y-0.5">
-                <div className="font-mono-tech text-[10px] text-accent font-semibold">
-                  3. APROVE E BAIXE
-                </div>
-                <div className="text-[11px] text-sec">
-                  Ajuste os botões do plano e gere o MP4 final.
-                </div>
-              </div>
-            </div>
+                  {/* Tactile Dropzone */}
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => attachInputRef.current?.click()}
+                      className="rig-card rig-card-interactive w-full p-3.5 cursor-pointer text-left"
+                    >
+                      <div className="rounded-[9px] border-[1.5px] border-dashed border-strong/80 px-4 py-3.5 flex flex-col sm:flex-row items-center justify-center gap-3 text-center sm:text-left">
+                        <div className="w-10 h-10 rounded-[10px] bg-accent-soft border border-accent/30 flex items-center justify-center shrink-0">
+                          <Upload size={18} className="text-accent" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-main">
+                            Solte seu vídeo aqui ou clique para enviar
+                          </div>
+                          <div className="text-xs text-sec mt-0.5">
+                            MP4, MOV, WebM ou áudio • processado no seu PC
+                          </div>
+                        </div>
+                      </div>
+                    </button>
 
-            {/* One-click Skill Recipe Cards */}
-            {skillRecipes.length > 0 && (
-              <div className="space-y-2">
-                <div className="font-mono-tech text-[10px] uppercase text-mut">
-                  Receitas prontas (1 clique)
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {skillRecipes.slice(0, 8).map((skill) => {
-                    const label =
-                      typeof skill.metadata.beginnerLabel === 'string' && skill.metadata.beginnerLabel
-                        ? skill.metadata.beginnerLabel
-                        : skill.name;
-                    const desc =
-                      typeof skill.metadata.description === 'string'
-                        ? skill.metadata.description
-                        : '';
-                    const editLevel =
-                      typeof skill.metadata.editLevel === 'string' &&
-                      skill.metadata.editLevel in EDIT_LEVEL_LABELS
-                        ? (skill.metadata.editLevel as EditLevel)
-                        : null;
-                    const preset =
-                      skill.metadata.preset && typeof skill.metadata.preset === 'object'
-                        ? (skill.metadata.preset as Record<string, unknown>)
-                        : null;
-                    const motionTheme =
-                      typeof preset?.motionTheme === 'string' ? preset.motionTheme : undefined;
-                    const badges: string[] = [];
-                    if (editLevel) badges.push(EDIT_LEVEL_LABELS[editLevel]);
-                    if (motionTheme === 'none') badges.push('Natural');
-                    if (motionTheme === 'kinetic_type') badges.push('Sem Caixas');
-                    if (motionTheme === 'cinema_hairline') badges.push('Hairline');
-                    if (motionTheme === 'highlight_slash') badges.push('Slash');
-                    if (motionTheme === 'broadcast_lower') badges.push('Broadcast');
-                    if (preset?.punchInCuts) badges.push('Punch-in');
-                    if (preset?.removeSilences) badges.push('Jump Cuts');
-                    if (preset?.dynamicCaptions) badges.push('Legendas');
-                    if (preset?.colorGrade === 'film_warm') badges.push('Filme');
-                    if (preset?.colorGrade === 'moody_cinema') badges.push('Moody');
-                    return (
+                    {recentVideos.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-center gap-1.5">
+                        <span className="text-[11px] text-mut">Seus vídeos:</span>
+                        {recentVideos.map((vid) => (
+                          <button
+                            key={vid.id}
+                            type="button"
+                            onClick={() => {
+                              onDraftChange(`Editar @${vid.handle} — `);
+                              textareaRef.current?.focus();
+                            }}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border-[1.5px] border-subtle bg-panel hover:border-accent text-xs font-mono-tech text-main cursor-pointer transition-colors"
+                          >
+                            <Film size={11} className="text-accent" />
+                            <span className="truncate max-w-[160px]">@{vid.handle}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 3 Clean Action Cards (plain Portuguese, zero jargon) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {simpleActions.map((act) => (
                       <button
-                        key={skill.id}
+                        key={act.title}
                         type="button"
                         onClick={() => {
-                          onDraftChange(
-                            draftText.trim()
-                              ? `${draftText.trim()} @${skill.handle} `
-                              : `Aplique @${skill.handle} neste vídeo e monte o plano.`
-                          );
+                          onDraftChange(act.prompt);
                           textareaRef.current?.focus();
                         }}
-                        className="text-left p-3 rounded-[5px] border border-subtle bg-panel hover-elevated hover:border-strong cursor-pointer transition-colors space-y-1.5"
+                        className="rig-card rig-card-interactive p-3.5 text-left cursor-pointer space-y-1.5"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-main truncate">
-                            {label}
-                          </span>
-                          <span className="font-mono-tech text-[10px] text-accent shrink-0">
-                            @{skill.handle}
-                          </span>
+                        <div className="w-8 h-8 rounded-[8px] bg-elevated border border-subtle flex items-center justify-center">
+                          {act.icon}
                         </div>
-                        {desc && (
-                          <p className="text-[11px] text-sec leading-snug line-clamp-2">
-                            {desc}
-                          </p>
-                        )}
-                        {badges.length > 0 && (
-                          <div className="flex flex-wrap gap-1 pt-0.5">
-                            {badges.slice(0, 5).map((b, bIdx) => (
-                              <span
-                                key={b}
-                                className={`font-mono-tech text-[9px] px-1.5 py-0.5 rounded border ${
-                                  bIdx === 0 && editLevel
-                                    ? 'bg-accent-soft border-accent/40 text-accent'
-                                    : 'bg-elevated border-subtle text-sec'
-                                }`}
-                              >
-                                {b}
-                              </span>
-                            ))}
+                        <div className="text-xs font-semibold text-main">{act.title}</div>
+                        <div className="text-[11px] text-sec leading-snug">{act.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Collapsible extra preferences & skill recipes */}
+                  <div className="pt-1 flex flex-col items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowSimpleExtras((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs text-sec hover:text-main bg-transparent border border-subtle hover:border-strong cursor-pointer transition-colors"
+                    >
+                      {showSimpleExtras ? (
+                        <ChevronDown size={13} />
+                      ) : (
+                        <ChevronRight size={13} />
+                      )}
+                      <span>Preferências e receitas prontas</span>
+                    </button>
+
+                    {showSimpleExtras && (
+                      <div className="w-full space-y-4 pt-1 text-left">
+                        <PreferencesModeCard
+                          activeEngine={activeEngine}
+                          libraryItems={libraryItems}
+                          compact
+                          onSavePreferencesBatch={onSavePreferencesBatch}
+                          onStartPreferencesChat={() => void onSendMessage('/preferencias')}
+                          onLearnVideoStyle={onLearnVideoStyle}
+                          onForgeSkill={onForgeSkill}
+                          onUseHandle={(handle) => {
+                            onDraftChange(`Aplique @${handle} neste vídeo e monte o plano.`);
+                            textareaRef.current?.focus();
+                          }}
+                        />
+
+                        {skillRecipes.length > 0 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {skillRecipes.slice(0, 6).map((skill) => {
+                              const label =
+                                typeof skill.metadata.beginnerLabel === 'string' &&
+                                skill.metadata.beginnerLabel
+                                  ? skill.metadata.beginnerLabel
+                                  : skill.name;
+                              const desc =
+                                typeof skill.metadata.description === 'string'
+                                  ? skill.metadata.description
+                                  : '';
+                              return (
+                                <button
+                                  key={skill.id}
+                                  type="button"
+                                  onClick={() => {
+                                    onDraftChange(`Aplique @${skill.handle} neste vídeo e monte o plano.`);
+                                    textareaRef.current?.focus();
+                                  }}
+                                  className="rig-card rig-card-interactive p-3 text-left cursor-pointer space-y-1"
+                                >
+                                  <div className="text-xs font-semibold text-main truncate">
+                                    {label}
+                                  </div>
+                                  {desc && (
+                                    <p className="text-[11px] text-sec leading-snug line-clamp-2">
+                                      {desc}
+                                    </p>
+                                  )}
+                                </button>
+                              );
+                            })}
                           </div>
                         )}
-                      </button>
-                    );
-                  })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()
+          ) : (
+            <div className="max-w-3xl mx-auto py-6 sm:py-8 space-y-5">
+              <div className="space-y-1.5">
+                <div className="font-mono-tech text-[11px] uppercase tracking-wider text-accent">
+                  {engineMeta.label} // Pronto
+                </div>
+                <h2 className="text-lg font-semibold text-main tracking-tight">
+                  {activeEngine === 'editor'
+                    ? 'Qual vídeo vamos cortar ou lapidar hoje?'
+                    : 'Qual vídeo vamos criar do zero hoje?'}
+                </h2>
+                <p className="text-xs text-sec leading-relaxed">
+                  Arraste um vídeo aqui, configure seu jeito no Modo Preferências ou use{' '}
+                  <span className="font-mono-tech px-1 py-0.5 rounded bg-elevated border border-subtle text-main">@</span> e{' '}
+                  <span className="font-mono-tech px-1 py-0.5 rounded bg-elevated border border-subtle text-main">/</span>. Todo plano passa pela sua aprovação antes de renderizar.
+                </p>
+              </div>
+
+              <PreferencesModeCard
+                activeEngine={activeEngine}
+                libraryItems={libraryItems}
+                onSavePreferencesBatch={onSavePreferencesBatch}
+                onStartPreferencesChat={() => void onSendMessage('/preferencias')}
+                onLearnVideoStyle={onLearnVideoStyle}
+                onForgeSkill={onForgeSkill}
+                onUseHandle={(handle) => {
+                  onDraftChange(`Aplique @${handle} neste vídeo e monte o plano.`);
+                  textareaRef.current?.focus();
+                }}
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="rig-card p-2.5 space-y-0.5">
+                  <div className="font-mono-tech text-[10px] text-accent font-semibold">
+                    1. SOLTE UM VÍDEO
+                  </div>
+                  <div className="text-[11px] text-sec">
+                    Arraste direto no chat ou clique no clipe abaixo.
+                  </div>
+                </div>
+                <div className="rig-card p-2.5 space-y-0.5">
+                  <div className="font-mono-tech text-[10px] text-accent font-semibold">
+                    2. ESCOLHA UMA RECEITA
+                  </div>
+                  <div className="text-[11px] text-sec">
+                    Aplica cortes, legendas e motion com 1 clique.
+                  </div>
+                </div>
+                <div className="rig-card p-2.5 space-y-0.5">
+                  <div className="font-mono-tech text-[10px] text-accent font-semibold">
+                    3. APROVE E BAIXE
+                  </div>
+                  <div className="text-[11px] text-sec">
+                    Ajuste os botões do plano e gere o MP4 final.
+                  </div>
                 </div>
               </div>
-            )}
 
-            <div className="space-y-2">
-              <div className="font-mono-tech text-[10px] uppercase text-mut">
-                Sugestões rápidas
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {QUICK_PROMPTS[activeEngine].map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    onClick={() => {
-                      onDraftChange(prompt);
-                      textareaRef.current?.focus();
-                    }}
-                    className="text-left px-3 py-1.5 rounded-[5px] border border-subtle bg-panel hover-elevated text-xs text-main cursor-pointer transition-colors"
-                  >
-                    <span className={prompt.startsWith('/') ? 'font-mono-tech text-accent' : ''}>
-                      {prompt}
-                    </span>
-                  </button>
-                ))}
+              {skillRecipes.length > 0 && (
+                <div className="space-y-2">
+                  <div className="font-mono-tech text-[10px] uppercase text-mut">
+                    Receitas prontas (1 clique)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {skillRecipes.slice(0, 8).map((skill) => {
+                      const label =
+                        typeof skill.metadata.beginnerLabel === 'string' && skill.metadata.beginnerLabel
+                          ? skill.metadata.beginnerLabel
+                          : skill.name;
+                      const desc =
+                        typeof skill.metadata.description === 'string'
+                          ? skill.metadata.description
+                          : '';
+                      const editLevel =
+                        typeof skill.metadata.editLevel === 'string' &&
+                        skill.metadata.editLevel in EDIT_LEVEL_LABELS
+                          ? (skill.metadata.editLevel as EditLevel)
+                          : null;
+                      const preset =
+                        skill.metadata.preset && typeof skill.metadata.preset === 'object'
+                          ? (skill.metadata.preset as Record<string, unknown>)
+                          : null;
+                      const motionTheme =
+                        typeof preset?.motionTheme === 'string' ? preset.motionTheme : undefined;
+                      const badges: string[] = [];
+                      if (editLevel) badges.push(EDIT_LEVEL_LABELS[editLevel]);
+                      if (motionTheme === 'none') badges.push('Natural');
+                      if (motionTheme === 'kinetic_type') badges.push('Sem Caixas');
+                      if (motionTheme === 'cinema_hairline') badges.push('Hairline');
+                      if (motionTheme === 'highlight_slash') badges.push('Slash');
+                      if (motionTheme === 'broadcast_lower') badges.push('Broadcast');
+                      if (preset?.punchInCuts) badges.push('Punch-in');
+                      if (preset?.removeSilences) badges.push('Jump Cuts');
+                      if (preset?.dynamicCaptions) badges.push('Legendas');
+                      if (preset?.colorGrade === 'film_warm') badges.push('Filme');
+                      if (preset?.colorGrade === 'moody_cinema') badges.push('Moody');
+                      return (
+                        <button
+                          key={skill.id}
+                          type="button"
+                          onClick={() => {
+                            onDraftChange(
+                              draftText.trim()
+                                ? `${draftText.trim()} @${skill.handle} `
+                                : `Aplique @${skill.handle} neste vídeo e monte o plano.`
+                            );
+                            textareaRef.current?.focus();
+                          }}
+                          className="rig-card rig-card-interactive text-left p-3 cursor-pointer space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-main truncate">
+                              {label}
+                            </span>
+                            <span className="font-mono-tech text-[10px] text-accent shrink-0">
+                              @{skill.handle}
+                            </span>
+                          </div>
+                          {desc && (
+                            <p className="text-[11px] text-sec leading-snug line-clamp-2">
+                              {desc}
+                            </p>
+                          )}
+                          {badges.length > 0 && (
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {badges.slice(0, 5).map((b, bIdx) => (
+                                <span
+                                  key={b}
+                                  className={`font-mono-tech text-[9px] px-1.5 py-0.5 rounded-full border ${
+                                    bIdx === 0 && editLevel
+                                      ? 'bg-accent-soft border-accent/40 text-accent'
+                                      : 'bg-elevated border-subtle text-sec'
+                                  }`}
+                                >
+                                  {b}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <div className="font-mono-tech text-[10px] uppercase text-mut">
+                  Sugestões rápidas
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_PROMPTS[activeEngine].map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => {
+                        onDraftChange(prompt);
+                        textareaRef.current?.focus();
+                      }}
+                      className="btn-tactile !py-1.5 !px-3 text-xs"
+                    >
+                      <span className={prompt.startsWith('/') ? 'font-mono-tech text-accent' : ''}>
+                        {prompt}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
+          )
         ) : (
           messages.map((message) => {
             const isUser = message.role === 'user';
@@ -818,6 +1045,12 @@ export function ChatWorkspace({
               >
                 {/* Header — Strictly generic "Você" / "Agente" (no model brand) */}
                 <div className="flex items-center gap-2 px-0.5">
+                  {!isUser && message.role !== 'system' && (
+                    <RigBotAvatar
+                      size={20}
+                      mood={parsedPlan?.items?.length ? 'happy' : 'idle'}
+                    />
+                  )}
                   <span
                     className={`font-mono-tech text-[10px] uppercase font-semibold tracking-wider ${
                       isUser ? 'text-accent' : 'text-sec'
@@ -831,9 +1064,9 @@ export function ChatWorkspace({
                       minute: '2-digit',
                     })}
                   </span>
-                  {!isUser && message.usage && (
+                  {!isSimple && !isUser && message.usage && (
                     <span
-                      className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded border border-subtle bg-elevated text-sec"
+                      className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded-full border border-subtle bg-elevated text-sec"
                       title={
                         message.usage.zeroTokenFastPath
                           ? 'Executado localmente sem chamar LLM (0 tokens)'
@@ -847,46 +1080,102 @@ export function ChatWorkspace({
 
                 {/* Bubble / Block */}
                 <div
-                  className={`rounded-[6px] border px-3.5 py-2.5 text-sm leading-relaxed ${
+                  className={`px-4 py-3 text-sm leading-relaxed ${
                     isUser
-                      ? 'border-accent/40 bg-accent-soft text-main max-w-[92%] sm:max-w-[82%]'
-                      : 'border-subtle bg-panel text-main w-full'
+                      ? 'rounded-[14px] rounded-tr-[4px] border-[1.5px] border-accent/45 bg-accent-soft text-main max-w-[92%] sm:max-w-[82%]'
+                      : 'rig-card rounded-tl-[4px] text-main w-full'
                   }`}
                 >
-                  {/* Inline Tasks Block (inside Agent messages) */}
-                  {!isUser && message.tasks && message.tasks.length > 0 && (
-                    <div className="mb-3 rounded-[5px] border border-subtle bg-base/70 p-2.5 space-y-1.5">
-                      <div className="font-mono-tech text-[10px] uppercase text-mut">
-                        Etapas do fluxo / sub-agentes
-                      </div>
-                      {message.tasks.map((task) => (
-                        <div
-                          key={task.id}
-                          className="flex items-center justify-between gap-2 text-xs font-mono-tech"
+                  {/* Inline Tasks Block (1-line collapsible pill in Simple, expanded in Pro) */}
+                  {!isUser && message.tasks && message.tasks.length > 0 && (() => {
+                    const tasksExpanded =
+                      !isSimple || Boolean(expandedTaskMsgIds[message.id]);
+                    const hasRunning = message.tasks.some((t) => t.status === 'running');
+                    const hasError = message.tasks.some((t) => t.status === 'failed');
+                    const summaryText = hasRunning
+                      ? `Executando etapas (${message.tasks.length})...`
+                      : hasError
+                        ? `Etapas concluídas com alerta (${message.tasks.length})`
+                        : `Vídeo analisado (${message.tasks.length} ${
+                            message.tasks.length === 1 ? 'etapa' : 'etapas'
+                          })`;
+
+                    if (isSimple && !tasksExpanded) {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedTaskMsgIds((prev) => ({
+                              ...prev,
+                              [message.id]: true,
+                            }))
+                          }
+                          className="mb-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-subtle bg-elevated hover:border-strong text-[11px] text-sec hover:text-main cursor-pointer transition-colors"
                         >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <TaskStatusGlyph status={task.status} />
-                            <span
-                              className={
-                                task.status === 'completed'
-                                  ? 'text-main truncate'
-                                  : task.status === 'running'
-                                    ? 'text-accent truncate'
-                                    : 'text-sec truncate'
+                          {hasRunning ? (
+                            <span className="w-2 h-2 rounded-full bg-accent pulse-dot" />
+                          ) : hasError ? (
+                            <XCircle size={12} className="text-[var(--status-err)]" />
+                          ) : (
+                            <CheckCircle2 size={12} className="text-[var(--status-ok)]" />
+                          )}
+                          <span>{summaryText}</span>
+                          <ChevronRight size={12} className="text-mut" />
+                        </button>
+                      );
+                    }
+
+                    return (
+                      <div className="mb-3 rounded-[9px] border border-subtle bg-base/70 p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono-tech text-[10px] uppercase text-mut">
+                            {isSimple ? summaryText : 'Etapas do fluxo / sub-agentes'}
+                          </span>
+                          {isSimple && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedTaskMsgIds((prev) => ({
+                                  ...prev,
+                                  [message.id]: false,
+                                }))
                               }
+                              className="inline-flex items-center gap-0.5 text-[10px] text-mut hover:text-main cursor-pointer bg-transparent border-0 p-0"
                             >
-                              {task.label}
-                            </span>
-                          </div>
-                          {task.detail && (
-                            <span className="text-[10px] text-mut shrink-0">
-                              {task.detail}
-                            </span>
+                              <span>Ocultar</span>
+                              <ChevronDown size={11} />
+                            </button>
                           )}
                         </div>
-                      ))}
-                    </div>
-                  )}
+                        {message.tasks.map((task) => (
+                          <div
+                            key={task.id}
+                            className="flex items-center justify-between gap-2 text-xs font-mono-tech"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <TaskStatusGlyph status={task.status} />
+                              <span
+                                className={
+                                  task.status === 'completed'
+                                    ? 'text-main truncate'
+                                    : task.status === 'running'
+                                      ? 'text-accent truncate'
+                                      : 'text-sec truncate'
+                                }
+                              >
+                                {task.label}
+                              </span>
+                            </div>
+                            {task.detail && (
+                              <span className="text-[10px] text-mut shrink-0">
+                                {task.detail}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
 
                   {/* Message Body or Inline Editor */}
                   {isEditing ? (
@@ -926,14 +1215,20 @@ export function ChatWorkspace({
 
                   {/* Plan Approval Card */}
                   {!isUser && parsedPlan && (
-                    <div className="mt-3 rounded-[5px] border border-strong bg-elevated overflow-hidden">
+                    <div className="mt-3 rounded-[10px] border-[1.5px] border-strong bg-elevated overflow-hidden">
                       <div className="px-3 py-2 border-b border-subtle flex items-center justify-between gap-2">
-                        <span className="font-mono-tech text-[10px] uppercase font-semibold text-main">
-                          Plano antes de renderizar
+                        <span
+                          className={
+                            isSimple
+                              ? 'text-xs font-semibold text-main'
+                              : 'font-mono-tech text-[10px] uppercase font-semibold text-main'
+                          }
+                        >
+                          {isSimple ? 'Plano de edição' : 'Plano antes de renderizar'}
                         </span>
                         {planBadge && (
                           <span
-                            className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded border border-subtle bg-panel"
+                            className="font-mono-tech text-[10px] px-2 py-0.5 rounded-full border border-subtle bg-panel"
                             style={{ color: planBadge.color }}
                           >
                             {planBadge.label}
@@ -1191,7 +1486,7 @@ export function ChatWorkspace({
                                   key={t.key}
                                   type="button"
                                   onClick={() => void onUpdatePlan(message, t.onClick())}
-                                  className={`px-2 py-1 rounded-[4px] border font-mono-tech text-[10px] cursor-pointer transition-colors ${
+                                  className={`px-2.5 py-1 rounded-full border-[1.5px] text-[11px] font-medium cursor-pointer transition-colors ${
                                     t.active
                                       ? 'border-accent bg-accent-soft text-accent'
                                       : 'border-subtle bg-panel text-sec hover:text-main'
@@ -1203,7 +1498,7 @@ export function ChatWorkspace({
                               ) : t.active ? (
                                 <span
                                   key={t.key}
-                                  className="px-2 py-0.5 rounded-[4px] border border-subtle bg-panel font-mono-tech text-[9px] text-sec"
+                                  className="px-2.5 py-0.5 rounded-full border border-subtle bg-panel text-[10px] text-sec"
                                 >
                                   ✓ {t.label}
                                 </span>
@@ -1218,9 +1513,9 @@ export function ChatWorkspace({
                                     [message.id]: !prev[message.id],
                                   }))
                                 }
-                                className="px-2 py-1 rounded-[4px] text-[10px] font-mono-tech text-mut hover:text-main cursor-pointer bg-transparent border-0"
+                                className="px-2 py-1 rounded-full text-[11px] text-mut hover:text-main cursor-pointer bg-transparent border-0"
                               >
-                                {showPro ? 'Ocultar avançados' : '⚙ Ajustes avançados'}
+                                {showPro ? 'Ocultar extras' : 'Personalizar'}
                               </button>
                             )}
                           </div>
@@ -1313,6 +1608,7 @@ export function ChatWorkspace({
         {sending && (
           <article className="flex flex-col gap-1.5 max-w-3xl mr-auto items-start w-full">
             <div className="flex items-center gap-2 px-0.5">
+              <RigBotAvatar size={20} mood="working" />
               <span className="font-mono-tech text-[10px] uppercase font-semibold tracking-wider text-sec">
                 Agente
               </span>
@@ -1320,43 +1616,53 @@ export function ChatWorkspace({
                 executando...
               </span>
             </div>
-            <div className="rounded-[6px] border border-subtle bg-panel px-3.5 py-2.5 w-full space-y-2">
+            <div className="rig-card rounded-tl-[4px] px-4 py-3 w-full space-y-2">
               {streamingTasks && streamingTasks.length > 0 ? (
-                <div className="rounded-[5px] border border-subtle bg-base/70 p-2.5 space-y-1.5">
-                  <div className="font-mono-tech text-[10px] uppercase text-mut">
-                    Sub-agentes em execução
+                isSimple ? (
+                  <div className="flex items-center gap-2 text-xs text-sec">
+                    <span className="w-2 h-2 rounded-full bg-accent pulse-dot shrink-0" />
+                    <span className="truncate">
+                      {streamingTasks[streamingTasks.length - 1]?.detail ||
+                        'Analisando seu vídeo e preparando o plano...'}
+                    </span>
                   </div>
-                  {streamingTasks.map((task) => (
-                    <div
-                      key={task.id}
-                      className="flex items-center justify-between gap-2 text-xs font-mono-tech"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <TaskStatusGlyph status={task.status} />
-                        <span
-                          className={
-                            task.status === 'completed'
-                              ? 'text-main truncate'
-                              : task.status === 'running'
-                                ? 'text-accent truncate'
-                                : 'text-sec truncate'
-                          }
-                        >
-                          {task.label}
-                        </span>
-                      </div>
-                      {task.detail && (
-                        <span className="text-[10px] text-mut shrink-0">
-                          {task.detail}
-                        </span>
-                      )}
+                ) : (
+                  <div className="rounded-[9px] border border-subtle bg-base/70 p-2.5 space-y-1.5">
+                    <div className="font-mono-tech text-[10px] uppercase text-mut">
+                      Sub-agentes em execução
                     </div>
-                  ))}
-                </div>
+                    {streamingTasks.map((task) => (
+                      <div
+                        key={task.id}
+                        className="flex items-center justify-between gap-2 text-xs font-mono-tech"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <TaskStatusGlyph status={task.status} />
+                          <span
+                            className={
+                              task.status === 'completed'
+                                ? 'text-main truncate'
+                                : task.status === 'running'
+                                  ? 'text-accent truncate'
+                                  : 'text-sec truncate'
+                            }
+                          >
+                            {task.label}
+                          </span>
+                        </div>
+                        {task.detail && (
+                          <span className="text-[10px] text-mut shrink-0">
+                            {task.detail}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )
               ) : (
-                <div className="flex items-center gap-2 text-xs font-mono-tech text-sec">
+                <div className="flex items-center gap-2 text-xs text-sec">
                   <span className="w-2 h-2 rounded-full bg-accent pulse-dot" />
-                  <span>Orquestrando ferramentas e sub-agentes...</span>
+                  <span>{isSimple ? 'Pensando no melhor corte...' : 'Orquestrando ferramentas e sub-agentes...'}</span>
                 </div>
               )}
             </div>
@@ -1370,7 +1676,7 @@ export function ChatWorkspace({
         {/* Autocomplete Popup (@ or /) */}
         {autocomplete && (
           <div
-            className="absolute bottom-full left-3 sm:left-6 right-3 sm:right-6 mb-2 max-h-56 overflow-y-auto rounded-[6px] border border-strong bg-panel p-1.5 z-30"
+            className="rig-card absolute bottom-full left-3 sm:left-6 right-3 sm:right-6 mb-2 max-h-56 overflow-y-auto p-1.5 z-30"
             style={{ boxShadow: 'var(--shadow-popover)' }}
           >
             <div className="text-[10px] font-mono-tech uppercase text-mut px-2 py-1">
@@ -1396,7 +1702,7 @@ export function ChatWorkspace({
                           e.preventDefault();
                           applySuggestion(idx);
                         }}
-                        className={`w-full text-left px-2.5 py-1.5 rounded-[4px] flex items-center justify-between gap-2 text-xs cursor-pointer ${
+                        className={`w-full text-left px-2.5 py-1.5 rounded-[8px] flex items-center justify-between gap-2 text-xs cursor-pointer ${
                           selected ? 'bg-accent-soft text-accent' : 'hover-elevated text-main'
                         }`}
                       >
@@ -1421,7 +1727,7 @@ export function ChatWorkspace({
                         e.preventDefault();
                         applySuggestion(idx);
                       }}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-[4px] flex items-center justify-between gap-2 text-xs cursor-pointer ${
+                      className={`w-full text-left px-2.5 py-1.5 rounded-[8px] flex items-center justify-between gap-2 text-xs cursor-pointer ${
                         selected ? 'bg-accent-soft text-accent' : 'hover-elevated text-main'
                       }`}
                     >
@@ -1443,24 +1749,36 @@ export function ChatWorkspace({
         )}
 
         {/* Composer Card */}
-        <div className="rounded-[6px] border border-strong bg-panel focus-within:border-accent transition-colors">
+        <div className="max-w-3xl mx-auto rig-card !rounded-[14px] border-strong focus-within:border-accent transition-colors overflow-hidden">
           <textarea
             ref={textareaRef}
-            rows={2}
+            rows={isSimple ? 1 : 2}
             value={draftText}
             onChange={(e) => {
               setAutocompleteDismissed(false);
               onDraftChange(e.target.value);
             }}
             onKeyDown={handleKeyDown}
-            placeholder="Descreva o que deseja editar ou criar... Use @ para biblioteca ou / para fluxos"
-            className="w-full bg-transparent px-3 pt-2.5 pb-1.5 text-sm text-main placeholder:text-[var(--text-muted)] focus:outline-none resize-none"
+            placeholder={
+              isSimple
+                ? 'Ex: tira os silêncios e cria 1 Short 9:16...'
+                : 'Descreva o que deseja editar ou criar... Use @ para biblioteca ou / para fluxos'
+            }
+            className="w-full bg-transparent px-4 pt-3 pb-2 text-sm text-main placeholder:text-[var(--text-muted)] focus:outline-none resize-none min-h-[44px]"
           />
 
           {/* Bottom Control Strip */}
-          <div className="px-2.5 py-2 border-t border-subtle flex flex-wrap items-center justify-between gap-2">
-            {/* Left Controls: Attach, Model, Submode */}
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            className={`px-2.5 sm:px-3 py-2 border-t border-subtle flex items-center justify-between gap-1.5 sm:gap-2 bg-base/30 ${
+              isSimple ? '' : 'flex-wrap'
+            }`}
+          >
+            {/* Left Controls */}
+            <div
+              className={`flex items-center gap-1 sm:gap-1.5 min-w-0 flex-wrap ${
+                isSimple ? 'sm:flex-nowrap' : ''
+              }`}
+            >
               <input
                 ref={attachInputRef}
                 type="file"
@@ -1470,35 +1788,44 @@ export function ChatWorkspace({
               <button
                 type="button"
                 onClick={() => attachInputRef.current?.click()}
-                className="btn-tactile !p-1.5"
+                className={isSimple ? 'btn-tactile !py-1 !px-2 text-xs shrink-0' : 'btn-tactile !p-1.5 shrink-0'}
                 title="Anexar vídeo ou arquivo na biblioteca"
                 aria-label="Anexar arquivo"
               >
                 <Paperclip size={13} />
+                {isSimple && <span className="hidden sm:inline">Vídeo</span>}
               </button>
-
-              <select
-                value={selectedModel}
-                onChange={(e) => onChangeModel(e.target.value)}
-                aria-label="Selecionar modelo"
-                className="btn-tactile !py-1 !px-2 font-mono-tech text-[11px] focus:outline-none"
-              >
-                {MODEL_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    Modelo: {opt.label}
-                  </option>
-                ))}
-              </select>
 
               <select
                 value={activeSubmode}
                 onChange={(e) => onChangeSubmode(e.target.value)}
                 aria-label="Selecionar submodo"
-                className="btn-tactile !py-1 !px-2 font-mono-tech text-[11px] focus:outline-none"
+                className={
+                  isSimple
+                    ? 'max-w-[106px] sm:max-w-none truncate bg-transparent border border-transparent hover:border-subtle hover:bg-elevated rounded-[8px] px-1.5 sm:px-2 py-1 text-[11px] sm:text-xs text-sec hover:text-main cursor-pointer focus:outline-none transition-colors'
+                    : 'btn-tactile !py-1 !px-2 font-mono-tech text-[11px] focus:outline-none'
+                }
               >
                 {engineMeta.submodes.map((sub) => (
                   <option key={sub.id} value={sub.id}>
-                    Modo: {sub.label}
+                    {isSimple ? sub.label : `Modo: ${sub.label}`}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={selectedModel}
+                onChange={(e) => onChangeModel(e.target.value)}
+                aria-label="Selecionar modelo"
+                className={
+                  isSimple
+                    ? 'max-w-[96px] sm:max-w-none truncate bg-transparent border border-transparent hover:border-subtle hover:bg-elevated rounded-[8px] px-1.5 sm:px-2 py-1 text-[11px] sm:text-xs text-sec hover:text-main cursor-pointer focus:outline-none transition-colors'
+                    : 'btn-tactile !py-1 !px-2 font-mono-tech text-[11px] focus:outline-none'
+                }
+              >
+                {MODEL_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {isSimple ? opt.label : `Modelo: ${opt.label}`}
                   </option>
                 ))}
               </select>
@@ -1518,17 +1845,19 @@ export function ChatWorkspace({
               )}
             </div>
 
-            {/* Right Controls: Quick Submode Cycle (⇄) + ENVIAR / PARAR */}
+            {/* Right Controls */}
             <div className="flex items-center gap-1.5 ml-auto">
-              <button
-                type="button"
-                onClick={onCycleSubmode}
-                className="btn-tactile !px-2 !py-1.5 font-mono-tech"
-                title="Alternar submodo rápido (⇄)"
-                aria-label="Alternar submodo"
-              >
-                <ArrowLeftRight size={13} />
-              </button>
+              {uiMode === 'pro' && (
+                <button
+                  type="button"
+                  onClick={onCycleSubmode}
+                  className="btn-tactile !px-2 !py-1.5 font-mono-tech"
+                  title="Alternar submodo rápido (⇄)"
+                  aria-label="Alternar submodo"
+                >
+                  <ArrowLeftRight size={13} />
+                </button>
+              )}
 
               {sending ? (
                 <button
@@ -1544,10 +1873,10 @@ export function ChatWorkspace({
                   type="button"
                   disabled={!draftText.trim()}
                   onClick={() => void submitDraft()}
-                  className="btn-accent !py-1.5 !px-3 font-mono-tech text-[11px]"
+                  className="btn-accent !py-1.5 !px-3.5 text-xs"
                 >
                   <Send size={12} />
-                  <span>ENVIAR</span>
+                  <span>{isSimple ? 'Enviar' : 'ENVIAR'}</span>
                 </button>
               )}
             </div>

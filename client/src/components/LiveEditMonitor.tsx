@@ -6,8 +6,8 @@ import {
   Download,
   FolderOpen,
   Scissors,
-  Sparkles,
 } from 'lucide-react';
+import { RigBotAvatar } from './RigBotAvatar';
 import type {
   LiveRenderPayload,
   LiveRenderStage,
@@ -166,10 +166,12 @@ export function LiveEditMonitor({
           ? 'aspect-square max-h-56 mx-auto'
           : 'aspect-[9/16] max-h-64 mx-auto';
 
+    const isSimple = uiMode === 'simple';
+
     return (
       <div className="space-y-2.5">
         <div
-          className={`relative w-full ${aspectClass} rounded-[5px] border border-strong bg-black overflow-hidden`}
+          className={`relative w-full ${aspectClass} rounded-[10px] border-[1.5px] border-strong bg-black overflow-hidden`}
         >
           {currentFrame ? (
             <img
@@ -186,26 +188,26 @@ export function LiveEditMonitor({
             />
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[#0D0E10] text-mut px-3 text-center">
-              <Sparkles size={18} className="text-accent pulse-dot" />
+              <RigBotAvatar size={36} mood="working" />
               <span className="font-mono-tech text-[10px]">{liveRender.stageLabel}</span>
             </div>
           )}
 
           {/* Viewfinder corner crop guides */}
           <div className="pointer-events-none absolute inset-2">
-            <span className="absolute top-0 left-0 w-3 h-3 border-t-2 border-l-2 border-accent" />
-            <span className="absolute top-0 right-0 w-3 h-3 border-t-2 border-r-2 border-accent" />
-            <span className="absolute bottom-0 left-0 w-3 h-3 border-b-2 border-l-2 border-accent" />
-            <span className="absolute bottom-0 right-0 w-3 h-3 border-b-2 border-r-2 border-accent" />
+            <span className="absolute top-0 left-0 w-3 h-3 border-t-2 border-l-2 border-accent rounded-tl-[2px]" />
+            <span className="absolute top-0 right-0 w-3 h-3 border-t-2 border-r-2 border-accent rounded-tr-[2px]" />
+            <span className="absolute bottom-0 left-0 w-3 h-3 border-b-2 border-l-2 border-accent rounded-bl-[2px]" />
+            <span className="absolute bottom-0 right-0 w-3 h-3 border-b-2 border-r-2 border-accent rounded-br-[2px]" />
           </div>
 
           {/* Live HUD Top Strip */}
           <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1.5 pointer-events-none">
-            <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-black/75 border border-white/15 font-mono-tech text-[9px] text-white">
-              <span className="w-1.5 h-1.5 rounded-full bg-accent pulse-dot" />
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-black/80 border border-white/15 font-mono-tech text-[9px] text-white">
+              <RigBotAvatar size={16} mood="working" />
               <span>AO VIVO • IA EDITANDO</span>
             </span>
-            <span className="px-1.5 py-0.5 rounded bg-black/75 border border-white/15 font-mono-tech text-[9px] text-white/90">
+            <span className="px-2 py-0.5 rounded-full bg-black/80 border border-white/15 font-mono-tech text-[9px] text-white/90">
               {liveRender.progress}%
             </span>
           </div>
@@ -240,63 +242,69 @@ export function LiveEditMonitor({
             </div>
           )}
 
-          {/* Live HUD Bottom Telemetry */}
-          <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2 font-mono-tech text-[9px] text-white/90 bg-black/70 px-1.5 py-0.5 rounded pointer-events-none">
-            <span>
-              {fmtSec(liveRender.currentTimeSec)} / {fmtSec(liveRender.totalDurationSec)}
-            </span>
-            <span>
-              {liveRender.fps !== null ? `${liveRender.fps} fps` : 'proc'}
-              {liveRender.speed ? ` • ${liveRender.speed}` : ''}
-            </span>
+          {/* Live HUD Bottom Telemetry (fps/speed only in Pro) */}
+          {!isSimple && (
+            <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2 font-mono-tech text-[9px] text-white/90 bg-black/70 px-2 py-0.5 rounded-full pointer-events-none">
+              <span>
+                {fmtSec(liveRender.currentTimeSec)} / {fmtSec(liveRender.totalDurationSec)}
+              </span>
+              <span>
+                {liveRender.fps !== null ? `${liveRender.fps} fps` : 'proc'}
+                {liveRender.speed ? ` • ${liveRender.speed}` : ''}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Stage Pipeline Ticker (Pro only) */}
+        {!isSimple && (
+          <div className="grid grid-cols-5 gap-1">
+            {PIPELINE_STEPS.map((step, idx) => {
+              const done = idx < curStep || liveRender.stage === 'concluido';
+              const active = idx === curStep;
+              return (
+                <div
+                  key={step.key}
+                  className={`py-0.5 px-1 rounded-[5px] border text-center font-mono-tech text-[8px] truncate ${
+                    active
+                      ? 'border-accent bg-accent-soft text-accent font-semibold'
+                      : done
+                        ? 'border-[var(--status-ok)]/50 bg-panel text-[var(--status-ok)]'
+                        : 'border-subtle bg-elevated text-mut'
+                  }`}
+                >
+                  {step.label}
+                </div>
+              );
+            })}
           </div>
-        </div>
+        )}
 
-        {/* Stage Pipeline Ticker */}
-        <div className="grid grid-cols-5 gap-1">
-          {PIPELINE_STEPS.map((step, idx) => {
-            const done = idx < curStep || liveRender.stage === 'concluido';
-            const active = idx === curStep;
-            return (
-              <div
-                key={step.key}
-                className={`py-0.5 px-1 rounded-[3px] border text-center font-mono-tech text-[8px] truncate ${
-                  active
-                    ? 'border-accent bg-accent-soft text-accent font-semibold'
-                    : done
-                      ? 'border-[var(--status-ok)]/50 bg-panel text-[var(--status-ok)]'
-                      : 'border-subtle bg-elevated text-mut'
-                }`}
-              >
-                {step.label}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Timecode Scrub Bar */}
+        {/* Smooth Progress Bar */}
         <div className="space-y-1">
-          <div className="w-full h-1.5 rounded-sm bg-base border border-subtle overflow-hidden">
+          <div className="w-full h-2 rounded-full bg-base border border-subtle overflow-hidden">
             <div
-              className="h-full bg-accent transition-all duration-200"
+              className="h-full bg-accent rounded-full transition-all duration-200"
               style={{ width: `${Math.max(4, liveRender.progress)}%` }}
             />
           </div>
-          <div className="flex items-center justify-between gap-2 text-[10px] font-mono-tech text-sec">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-sec">
             <span className="truncate">{liveRender.stageLabel}</span>
-            <span className="shrink-0 text-mut">{liveRender.format}</span>
+            <span className="shrink-0 font-mono-tech text-[10px] text-mut">
+              {liveRender.format}
+            </span>
           </div>
         </div>
 
-        {/* Clickable Live Filmstrip */}
-        {frames.length > 0 && (
+        {/* Clickable Live Filmstrip (Pro only) */}
+        {!isSimple && frames.length > 0 && (
           <div className="grid grid-cols-5 gap-1">
             {frames.map((url, idx) => (
               <button
                 key={url}
                 type="button"
                 onClick={() => setManualFrameIdx(idx)}
-                className={`h-9 rounded-[3px] overflow-hidden border cursor-pointer transition-all p-0 bg-black ${
+                className={`h-9 rounded-[5px] overflow-hidden border cursor-pointer transition-all p-0 bg-black ${
                   idx === frameIdx
                     ? 'border-accent opacity-100'
                     : 'border-subtle opacity-60 hover:opacity-95'
@@ -320,7 +328,7 @@ export function LiveEditMonitor({
 
     return (
       <div className="space-y-2">
-        <div className="relative rounded-[5px] border border-accent/60 bg-black overflow-hidden">
+        <div className="relative rounded-[10px] border-[1.5px] border-accent/60 bg-black overflow-hidden">
           {previewMedia?.url ? (
             isImagePreview ? (
               <img
@@ -338,19 +346,21 @@ export function LiveEditMonitor({
             )
           ) : (
             <div className="py-10 flex flex-col items-center justify-center gap-2 bg-[#0D0E10]">
-              <Sparkles size={18} className="text-accent pulse-dot" />
+              <RigBotAvatar size={36} mood="working" />
             </div>
           )}
 
           <div className="absolute inset-x-2 top-2 flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-black/80 border border-accent/60 font-mono-tech text-[9px] text-white">
-              <span className="w-1.5 h-1.5 rounded-full bg-accent pulse-dot" />
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-black/80 border border-accent/60 font-mono-tech text-[9px] text-white">
+              <RigBotAvatar size={15} mood="working" />
               <span>AGENTE TRABALHANDO</span>
             </span>
           </div>
 
-          <div className="absolute inset-x-2 bottom-2 px-2 py-1.5 rounded bg-black/80 border border-white/15 font-mono-tech text-[10px] text-white truncate">
-            {runningTask ? `● ${runningTask.label}${runningTask.detail ? ` — ${runningTask.detail}` : ''}` : 'Analisando pedido...'}
+          <div className="absolute inset-x-2 bottom-2 px-2.5 py-1.5 rounded-[8px] bg-black/80 border border-white/15 font-mono-tech text-[10px] text-white truncate">
+            {runningTask
+              ? `● ${runningTask.label}${runningTask.detail ? ` — ${runningTask.detail}` : ''}`
+              : 'Analisando pedido...'}
           </div>
         </div>
       </div>
@@ -360,13 +370,13 @@ export function LiveEditMonitor({
   // 3. STANDARD PLAYER (with Editado/Original compare, Save Last Frame & Copy Flow Prompt)
   if (activeMediaSrc && previewMedia) {
     return (
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         <div className="relative">
           {isImagePreview ? (
             <img
               src={activeMediaSrc}
               alt={previewMedia.title}
-              className="w-full max-h-60 object-contain rounded-[5px] border border-subtle bg-black"
+              className="w-full max-h-60 object-contain rounded-[10px] border-[1.5px] border-subtle bg-black"
             />
           ) : (
             <video
@@ -374,21 +384,21 @@ export function LiveEditMonitor({
               src={activeMediaSrc}
               controls
               playsInline
-              className="w-full max-h-60 rounded-[5px] border border-subtle bg-black"
+              className="w-full max-h-60 rounded-[10px] border-[1.5px] border-subtle bg-black"
             />
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[11px]">
-          <span className="font-medium text-main truncate">{previewMedia.title}</span>
-          {previewMedia.handle && (
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-main truncate">{previewMedia.title}</span>
+          {previewMedia.handle && uiMode === 'pro' && (
             <span className="font-mono-tech text-[10px] text-accent shrink-0">
               {previewMedia.handle}
             </span>
           )}
         </div>
         {previewMedia.subtitle && (
-          <div className="font-mono-tech text-[10px] text-mut">{previewMedia.subtitle}</div>
+          <div className="text-[11px] text-mut">{previewMedia.subtitle}</div>
         )}
 
         {/* Clean Action Strip: 1-click Cortar pelo Texto & Exportar FCPXML; Pro extras gated */}
@@ -474,7 +484,7 @@ export function LiveEditMonitor({
     <button
       type="button"
       onClick={onOpenLibraryModal}
-      className="w-full py-7 px-3 rounded-[5px] border border-dashed border-strong bg-elevated/50 hover-elevated flex flex-col items-center justify-center gap-2 text-center cursor-pointer"
+      className="w-full py-7 px-3 rounded-[12px] border-[1.5px] border-dashed border-strong bg-elevated/50 hover-elevated flex flex-col items-center justify-center gap-2 text-center cursor-pointer"
     >
       <FolderOpen size={18} className="text-mut" />
       <div className="text-xs text-sec">Nenhum vídeo no Monitor ao Vivo</div>

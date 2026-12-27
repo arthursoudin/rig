@@ -5,6 +5,8 @@ import {
   AtSign,
   Brain,
   Check,
+  ChevronDown,
+  ChevronRight,
   Download,
   Film,
   Layers,
@@ -17,6 +19,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { RigBotAvatar } from './RigBotAvatar';
 import {
   isAudioItem,
   isImageItem,
@@ -86,6 +89,7 @@ interface RightPanelProps {
   onSelectPreview: (media: PreviewMedia) => void;
   onOpenLibraryModal: () => void;
   onCloseMobile: () => void;
+  onCloseDesktopRight?: () => void;
   onToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
@@ -143,9 +147,11 @@ export function RightPanel({
   onSelectPreview,
   onOpenLibraryModal,
   onCloseMobile,
+  onCloseDesktopRight,
   onToast,
 }: RightPanelProps) {
   const [sectionTab, setSectionTab] = useState<'session' | 'memory' | 'ingredients'>('session');
+  const [simplePrefsOpen, setSimplePrefsOpen] = useState(false);
   const effectiveTab = uiMode === 'simple' ? 'session' : sectionTab;
   const [cameraDirtyIds, setCameraDirtyIds] = useState<Set<string>>(new Set());
   const [showAddPref, setShowAddPref] = useState(false);
@@ -304,12 +310,23 @@ export function RightPanel({
     }
   }
 
+  const isSimple = uiMode === 'simple';
+  const isRenderingLive =
+    Boolean(liveRender) &&
+    liveRender?.status !== 'completed' &&
+    liveRender?.status !== 'failed' &&
+    liveRender?.stage !== 'concluido' &&
+    liveRender?.stage !== 'erro';
+  const activeQueueCount =
+    queueSummary.queued + queueSummary.processing + queueSummary.failed;
+  const showPrefsSection = !isSimple || preferences.length > 0;
+
   return (
     <div className="flex flex-col h-full">
       {/* Mobile Header */}
       <div className="lg:hidden px-3 py-2.5 border-b border-subtle flex items-center justify-between shrink-0">
         <span className="font-mono-tech text-[11px] uppercase text-sec">
-          Painel do Motor // Flow
+          {isSimple ? 'Monitor de Vídeo' : 'Painel do Motor // Flow'}
         </span>
         <button
           type="button"
@@ -321,49 +338,72 @@ export function RightPanel({
         </button>
       </div>
 
-      {/* Fixed 4-section vertical stack */}
-      <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]">
+      {/* Scrollable Sections — Simple puts Monitor first and hides empty boxes */}
+      <div className="flex-1 overflow-y-auto flex flex-col divide-y divide-[var(--border-subtle)]">
         {/* 1. PREFERÊNCIAS, MEMÓRIA & INGREDIENTES (FLOW) */}
-        <section className="p-3.5 space-y-2.5">
+        {showPrefsSection && (
+        <section className={`p-3.5 space-y-2.5 ${isSimple ? 'order-4' : 'order-1'}`}>
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              {effectiveTab === 'session' ? (
-                <SlidersHorizontal size={12} className="text-accent shrink-0" />
-              ) : effectiveTab === 'memory' ? (
-                <Brain size={12} className="text-accent shrink-0" />
-              ) : (
-                <Sparkles size={12} className="text-accent shrink-0" />
-              )}
-              <h3 className="font-mono-tech text-[10px] uppercase tracking-wider text-sec font-semibold truncate">
-                {effectiveTab === 'session'
-                  ? 'Preferências Salvas'
+            {isSimple ? (
+              <button
+                type="button"
+                onClick={() => setSimplePrefsOpen((prev) => !prev)}
+                className="flex-1 flex items-center gap-1.5 text-left min-w-0 cursor-pointer bg-transparent border-0 p-0"
+              >
+                {simplePrefsOpen ? (
+                  <ChevronDown size={13} className="text-sec shrink-0" />
+                ) : (
+                  <ChevronRight size={13} className="text-sec shrink-0" />
+                )}
+                <h3 className="text-xs font-semibold text-sec truncate">
+                  Preferências salvas ({preferences.length})
+                </h3>
+              </button>
+            ) : (
+              <div className="flex items-center gap-1.5 min-w-0">
+                {effectiveTab === 'session' ? (
+                  <SlidersHorizontal size={12} className="text-accent shrink-0" />
+                ) : effectiveTab === 'memory' ? (
+                  <Brain size={12} className="text-accent shrink-0" />
+                ) : (
+                  <Sparkles size={12} className="text-accent shrink-0" />
+                )}
+                <h3 className="font-mono-tech text-[10px] uppercase tracking-wider text-sec font-semibold truncate">
+                  {effectiveTab === 'session'
+                    ? 'Preferências Salvas'
+                    : effectiveTab === 'memory'
+                      ? 'Memória Longa'
+                      : 'Ingredientes (Flow)'}
+                </h3>
+              </div>
+            )}
+            {(!isSimple || simplePrefsOpen) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (effectiveTab === 'session') setShowAddPref((prev) => !prev);
+                  else if (effectiveTab === 'memory') setShowAddMem((prev) => !prev);
+                  else setShowFlowForm((prev) => !prev);
+                }}
+                className="btn-tactile !p-1 shrink-0"
+                title="Adicionar item"
+                aria-label="Adicionar item"
+              >
+                {(effectiveTab === 'session'
+                  ? showAddPref
                   : effectiveTab === 'memory'
-                    ? 'Memória Longa'
-                    : 'Ingredientes (Flow)'}
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (effectiveTab === 'session') setShowAddPref((prev) => !prev);
-                else if (effectiveTab === 'memory') setShowAddMem((prev) => !prev);
-                else setShowFlowForm((prev) => !prev);
-              }}
-              className="btn-tactile !p-1 shrink-0"
-              title="Adicionar item"
-              aria-label="Adicionar item"
-            >
-              {(effectiveTab === 'session'
-                ? showAddPref
-                : effectiveTab === 'memory'
-                  ? showAddMem
-                  : showFlowForm) ? (
-                <X size={12} />
-              ) : (
-                <Plus size={12} />
-              )}
-            </button>
+                    ? showAddMem
+                    : showFlowForm) ? (
+                  <X size={12} />
+                ) : (
+                  <Plus size={12} />
+                )}
+              </button>
+            )}
           </div>
+
+          {(!isSimple || simplePrefsOpen) && (
+            <>
 
           {uiMode === 'pro' && (
             <div className="grid grid-cols-3 gap-1 p-0.5 rounded-[5px] border border-subtle bg-base">
@@ -761,24 +801,53 @@ export function RightPanel({
               )}
             </div>
           )}
+            </>
+          )}
         </section>
+        )}
 
-        {/* 2. MONITOR AO VIVO (IA EDITANDO + PREVIEW REAL + FLOW) */}
-        <section className="p-3.5 space-y-2.5">
+        {/* 2. MONITOR AO VIVO (Hero first in Simple mode) */}
+        <section className={`p-3.5 space-y-2.5 ${isSimple ? 'order-1' : 'order-2'}`}>
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <Film size={12} className="text-accent" />
-              <h3 className="font-mono-tech text-[10px] uppercase tracking-wider text-sec font-semibold">
+            <div className="flex items-center gap-2 min-w-0">
+              {isSimple ? (
+                <RigBotAvatar
+                  size={20}
+                  mood={isRenderingLive ? 'working' : 'idle'}
+                />
+              ) : (
+                <Film size={12} className="text-accent" />
+              )}
+              <h3
+                className={
+                  isSimple
+                    ? 'text-xs font-semibold text-main truncate'
+                    : 'font-mono-tech text-[10px] uppercase tracking-wider text-sec font-semibold'
+                }
+              >
                 Monitor ao Vivo
               </h3>
             </div>
-            <button
-              type="button"
-              onClick={onOpenLibraryModal}
-              className="font-mono-tech text-[10px] text-sec hover:text-accent cursor-pointer"
-            >
-              Trocar
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenLibraryModal}
+                className="font-mono-tech text-[10px] text-sec hover:text-accent cursor-pointer"
+              >
+                Trocar
+              </button>
+              {isSimple && onCloseDesktopRight && (
+                <button
+                  type="button"
+                  onClick={onCloseDesktopRight}
+                  className="hidden lg:inline-flex p-1 rounded-[6px] text-mut hover:text-main hover-elevated cursor-pointer"
+                  title="Ocultar monitor"
+                  aria-label="Ocultar monitor"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
           </div>
 
           <LiveEditMonitor
@@ -799,11 +868,18 @@ export function RightPanel({
           />
         </section>
 
-        {/* 3. CLIPES & CENAS (Simples) / SCENEBUILDER (Pro) */}
-        <section className="p-3.5 space-y-2.5">
+        {/* 3. CLIPES PRONTOS (hidden when empty in Simple) / SCENEBUILDER (Pro) */}
+        {(!isSimple || orderedJobs.length > 0) && (
+        <section className={`p-3.5 space-y-2.5 ${isSimple ? 'order-2' : 'order-3'}`}>
           <div className="flex items-center justify-between gap-2">
-            <h3 className="font-mono-tech text-[10px] uppercase tracking-wider text-sec font-semibold">
-              {uiMode === 'pro' ? 'SceneBuilder / Clipes & Cenas' : 'Clipes & Cenas'}
+            <h3
+              className={
+                isSimple
+                  ? 'text-xs font-semibold text-main'
+                  : 'font-mono-tech text-[10px] uppercase tracking-wider text-sec font-semibold'
+              }
+            >
+              {uiMode === 'pro' ? 'SceneBuilder / Clipes & Cenas' : 'Clipes prontos'}
             </h3>
             <span className="font-mono-tech text-[10px] text-mut">
               {orderedJobs.length}
@@ -1022,17 +1098,19 @@ export function RightPanel({
             </div>
           )}
         </section>
+        )}
 
-        {/* 4. FILA DE EXPORTAÇÃO EM LOTE */}
-        <section className="p-3.5 space-y-2.5">
+        {/* 4. FILA DE EXPORTAÇÃO EM LOTE (hidden when idle in Simple) */}
+        {(!isSimple || activeQueueCount > 0) && (
+        <section className={`p-3.5 space-y-2.5 ${isSimple ? 'order-3' : 'order-4'}`}>
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <Layers size={12} className="text-accent" />
-              <h3 className="font-mono-tech text-[10px] uppercase tracking-wider text-sec font-semibold">
-                Fila de Exportação em Lote
+              <h3 className={isSimple ? 'text-xs font-semibold text-main' : 'font-mono-tech text-[10px] uppercase tracking-wider text-sec font-semibold'}>
+                {isSimple ? 'Renderizando agora' : 'Fila de Exportação em Lote'}
               </h3>
             </div>
-            <span className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded border border-subtle bg-elevated text-main">
+            <span className="font-mono-tech text-[10px] px-2 py-0.5 rounded-full border border-subtle bg-elevated text-main">
               {queueSummary.completed}/{queueSummary.total} concluídos
             </span>
           </div>
@@ -1142,6 +1220,7 @@ export function RightPanel({
             </div>
           )}
         </section>
+        )}
       </div>
     </div>
   );

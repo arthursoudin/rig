@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Menu, PanelRight, Sun } from 'lucide-react';
+import {
+  ArrowLeft,
+  ChevronDown,
+  Menu,
+  MonitorPlay,
+  PanelLeft,
+  PanelRight,
+  Settings,
+  Sun,
+} from 'lucide-react';
 import {
   ACCENT_OPTIONS,
   type AccentId,
@@ -8,6 +17,7 @@ import {
   type ThemeId,
   type UiMode,
 } from '../api/client';
+import { RigBotAvatar } from './RigBotAvatar';
 
 interface TopBarProps {
   activePage: PageId;
@@ -16,6 +26,9 @@ interface TopBarProps {
   accent: AccentId;
   uiMode: UiMode;
   apiOnline: boolean;
+  rightPanelVisible?: boolean;
+  rightPanelHasActivity?: boolean;
+  leftSidebarCollapsed?: boolean;
   onSelectPage: (page: PageId) => void;
   onSelectEngine: (engine: EngineId) => void;
   onChangeTheme: (theme: ThemeId) => void;
@@ -23,6 +36,8 @@ interface TopBarProps {
   onChangeUiMode: (mode: UiMode) => void;
   onToggleLeftDrawer: () => void;
   onToggleRightDrawer: () => void;
+  onToggleDesktopLeft?: () => void;
+  onToggleDesktopRight?: () => void;
 }
 
 const DESKTOP_TABS: Array<{ id: PageId; label: string }> = [
@@ -39,6 +54,13 @@ const MOBILE_TABS: Array<{ id: PageId; label: string }> = [
   { id: 'agentes', label: 'Motor' },
 ];
 
+const SETTINGS_NAV: Array<{ id: PageId; label: string; desc: string }> = [
+  { id: 'workbench', label: 'Workbench', desc: 'Chat e edição' },
+  { id: 'fluxos', label: 'Fluxos', desc: 'Atalhos salvos (/)' },
+  { id: 'automacoes', label: 'Automações & Bots', desc: 'Telegram e MCP' },
+  { id: 'agentes', label: 'Agentes & API', desc: 'Chaves, sub-agentes e QR' },
+];
+
 export function TopBar({
   activePage,
   activeEngine,
@@ -46,6 +68,9 @@ export function TopBar({
   accent,
   uiMode,
   apiOnline,
+  rightPanelVisible = false,
+  rightPanelHasActivity = false,
+  leftSidebarCollapsed = false,
   onSelectPage,
   onSelectEngine,
   onChangeTheme,
@@ -53,11 +78,15 @@ export function TopBar({
   onChangeUiMode,
   onToggleLeftDrawer,
   onToggleRightDrawer,
+  onToggleDesktopLeft,
+  onToggleDesktopRight,
 }: TopBarProps) {
   const [engineOpen, setEngineOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const engineRef = useRef<HTMLDivElement>(null);
   const themeRef = useRef<HTMLDivElement>(null);
+  const settingsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     function handleOutside(event: MouseEvent) {
@@ -68,11 +97,15 @@ export function TopBar({
       if (themeRef.current && !themeRef.current.contains(target)) {
         setThemeOpen(false);
       }
+      if (settingsRef.current && !settingsRef.current.contains(target)) {
+        setSettingsOpen(false);
+      }
     }
     function handleEscape(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         setEngineOpen(false);
         setThemeOpen(false);
+        setSettingsOpen(false);
       }
     }
     document.addEventListener('mousedown', handleOutside);
@@ -84,38 +117,117 @@ export function TopBar({
   }, []);
 
   const currentAccent = ACCENT_OPTIONS.find((opt) => opt.id === accent) ?? ACCENT_OPTIONS[0];
+  const isSimple = uiMode === 'simple';
+
+  function renderThemeControls() {
+    return (
+      <>
+        <div className="text-[10px] font-mono-tech uppercase text-mut mb-1.5">
+          Superfície
+        </div>
+        <div className="grid grid-cols-2 gap-1.5 mb-3">
+          <button
+            type="button"
+            onClick={() => onChangeTheme('dark')}
+            className={`px-2 py-2 rounded-[9px] border-[1.5px] text-[11px] font-medium flex items-center gap-1.5 cursor-pointer ${
+              theme === 'dark'
+                ? 'border-accent bg-elevated text-main'
+                : 'border-subtle hover-elevated text-sec'
+            }`}
+          >
+            <span className="w-3 h-3 rounded-[4px] bg-[#0D0E10] border border-[#3A404A] shrink-0" />
+            <span className="truncate">Estúdio</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTheme('paper')}
+            className={`px-2 py-2 rounded-[9px] border-[1.5px] text-[11px] font-medium flex items-center gap-1.5 cursor-pointer ${
+              theme === 'paper'
+                ? 'border-accent bg-elevated text-main'
+                : 'border-subtle hover-elevated text-sec'
+            }`}
+          >
+            <span className="w-3 h-3 rounded-[4px] bg-[#F4F3EE] border border-[#C5C2B7] shrink-0" />
+            <span className="truncate">Papel Quente</span>
+          </button>
+        </div>
+
+        <div className="text-[10px] font-mono-tech uppercase text-mut mb-1.5">
+          Cor de Acento
+        </div>
+        <div className="grid grid-cols-5 gap-2">
+          {ACCENT_OPTIONS.map((opt) => {
+            const active = opt.id === accent;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                title={opt.label}
+                aria-label={`Acento ${opt.label}`}
+                onClick={() => onChangeAccent(opt.id)}
+                className="h-7 rounded-[7px] border-[1.5px] cursor-pointer transition-transform"
+                style={{
+                  backgroundColor: opt.hex,
+                  borderColor: active ? 'var(--text-primary)' : 'transparent',
+                  transform: active ? 'scale(1.08)' : 'scale(1)',
+                }}
+              />
+            );
+          })}
+        </div>
+        <div className="mt-2 text-[10px] font-mono-tech text-sec text-center">
+          {currentAccent.label}
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
-      <header className="h-12 border-b border-subtle bg-panel flex items-center justify-between px-3 sm:px-4 shrink-0 z-30">
-        {/* Left: Mobile drawer + RIG wordmark + Primary Engine Selector */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+      <header className="h-[54px] border-b border-subtle bg-panel flex items-center justify-between px-3 sm:px-4 shrink-0 z-30">
+        {/* Left: Sidebar toggle + RigBot logo + Engine selector */}
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
           {activePage === 'workbench' && (
-            <button
-              type="button"
-              onClick={onToggleLeftDrawer}
-              className="lg:hidden btn-tactile !p-1.5"
-              title="Bibliotecas e Conversas"
-              aria-label="Abrir bibliotecas e conversas"
-            >
-              <Menu size={15} />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onToggleLeftDrawer}
+                className="lg:hidden btn-tactile !p-1.5"
+                title="Conversas e arquivos"
+                aria-label="Abrir bibliotecas e conversas"
+              >
+                <Menu size={15} />
+              </button>
+              {isSimple && onToggleDesktopLeft && (
+                <button
+                  type="button"
+                  onClick={onToggleDesktopLeft}
+                  className={`hidden lg:inline-flex btn-tactile !p-1.5 ${
+                    !leftSidebarCollapsed ? '!border-strong !bg-elevated' : ''
+                  }`}
+                  title={leftSidebarCollapsed ? 'Mostrar conversas e arquivos' : 'Recolher lateral'}
+                  aria-label={leftSidebarCollapsed ? 'Mostrar lateral' : 'Recolher lateral'}
+                >
+                  <PanelLeft size={15} />
+                </button>
+              )}
+            </>
           )}
 
           <button
             type="button"
             onClick={() => onSelectPage('workbench')}
-            className="flex items-center gap-2 cursor-pointer shrink-0 bg-transparent border-0 p-0"
+            className="flex items-center gap-2 cursor-pointer shrink-0 bg-transparent border-0 p-0 group"
           >
-            <div className="w-6 h-6 rounded-[4px] bg-accent flex items-center justify-center shrink-0 font-mono-tech font-bold text-xs text-white">
-              R
-            </div>
-            <span className="font-mono-tech font-semibold text-sm tracking-wider text-main hidden sm:inline">
+            <RigBotAvatar
+              size={28}
+              mood="idle"
+              className="transition-transform group-hover:-translate-y-[1px]"
+            />
+            <span className="font-mono-tech font-bold text-sm tracking-wider text-main hidden sm:inline">
               RIG
             </span>
           </button>
-
-          <span className="text-mut hidden sm:inline">/</span>
 
           <div ref={engineRef} className="relative">
             <button
@@ -123,20 +235,29 @@ export function TopBar({
               onClick={() => {
                 setEngineOpen((prev) => !prev);
                 setThemeOpen(false);
+                setSettingsOpen(false);
               }}
-              className="btn-tactile !py-1 !px-2.5 font-medium whitespace-nowrap"
+              className="btn-tactile !py-1.5 !px-2.5 font-medium whitespace-nowrap"
               aria-haspopup="menu"
               aria-expanded={engineOpen}
             >
-              <span className="w-2 h-2 rounded-[2px] bg-accent shrink-0" />
-              <span>{activeEngine === 'editor' ? 'Modo Editor' : 'Modo Criador'}</span>
+              <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
+              <span>
+                {isSimple
+                  ? activeEngine === 'editor'
+                    ? 'Editor'
+                    : 'Criador'
+                  : activeEngine === 'editor'
+                    ? 'Modo Editor'
+                    : 'Modo Criador'}
+              </span>
               <ChevronDown size={13} className="text-sec" />
             </button>
 
             {engineOpen && (
               <div
                 role="menu"
-                className="absolute left-0 mt-1.5 w-60 rounded-[6px] border border-subtle bg-panel p-1.5 z-50"
+                className="rig-card absolute left-0 mt-2 w-60 p-1.5 z-50"
                 style={{ boxShadow: 'var(--shadow-popover)' }}
               >
                 <div className="text-[10px] font-mono-tech uppercase text-mut px-2 py-1">
@@ -149,14 +270,14 @@ export function TopBar({
                     onSelectEngine('editor');
                     setEngineOpen(false);
                   }}
-                  className="w-full text-left px-2.5 py-2 rounded-[4px] hover-elevated flex items-center justify-between text-xs cursor-pointer"
+                  className="w-full text-left px-2.5 py-2 rounded-[8px] hover-elevated flex items-center justify-between text-xs cursor-pointer"
                 >
                   <div>
                     <div className="font-semibold text-main">Modo Editor</div>
-                    <div className="text-[11px] text-sec">Clipador, Shorts e Longo</div>
+                    <div className="text-[11px] text-sec">Cortar vídeos, Shorts e lives</div>
                   </div>
                   {activeEngine === 'editor' && (
-                    <span className="text-accent font-mono-tech text-xs">●</span>
+                    <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
                   )}
                 </button>
                 <button
@@ -166,14 +287,14 @@ export function TopBar({
                     onSelectEngine('creator');
                     setEngineOpen(false);
                   }}
-                  className="w-full text-left px-2.5 py-2 rounded-[4px] hover-elevated flex items-center justify-between text-xs mt-0.5 cursor-pointer"
+                  className="w-full text-left px-2.5 py-2 rounded-[8px] hover-elevated flex items-center justify-between text-xs mt-0.5 cursor-pointer"
                 >
                   <div>
                     <div className="font-semibold text-main">Modo Criador</div>
                     <div className="text-[11px] text-sec">Roblox, 2D e Storytelling</div>
                   </div>
                   {activeEngine === 'creator' && (
-                    <span className="text-accent font-mono-tech text-xs">●</span>
+                    <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
                   )}
                 </button>
               </div>
@@ -181,32 +302,65 @@ export function TopBar({
           </div>
         </div>
 
-        {/* Center: Clean Navigation Tabs */}
-        <nav className="hidden md:flex items-center gap-1 h-full" aria-label="Navegação principal">
-          {DESKTOP_TABS.map((tab) => {
-            const active = activePage === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => onSelectPage(tab.id)}
-                className={`relative h-full px-3 flex items-center text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  active ? 'text-accent' : 'text-sec hover:text-main'
-                }`}
-              >
-                {tab.label}
-                {active && (
-                  <span className="absolute bottom-0 left-2 right-2 h-[2px] bg-accent rounded-t" />
-                )}
-              </button>
-            );
-          })}
-        </nav>
+        {/* Center: Clean empty space in Simples on workbench, back pill on subpages; full tabs in Pro */}
+        {isSimple ? (
+          activePage !== 'workbench' ? (
+            <button
+              type="button"
+              onClick={() => onSelectPage('workbench')}
+              className="btn-tactile !py-1.5 !px-3 text-xs font-medium"
+            >
+              <ArrowLeft size={13} className="text-accent" />
+              <span className="hidden sm:inline">Voltar ao Workbench</span>
+              <span className="sm:hidden">Voltar</span>
+            </button>
+          ) : (
+            <div />
+          )
+        ) : (
+          <nav className="hidden md:flex items-center gap-1 h-full" aria-label="Navegação principal">
+            {DESKTOP_TABS.map((tab) => {
+              const active = activePage === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => onSelectPage(tab.id)}
+                  className={`relative h-full px-3 flex items-center text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    active ? 'text-accent' : 'text-sec hover:text-main'
+                  }`}
+                >
+                  {tab.label}
+                  {active && (
+                    <span className="absolute bottom-0 left-2 right-2 h-[2.5px] bg-accent rounded-t-full" />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
-        {/* Right: Simples/Pro toggle, Theme/Accent, API shortcut, discreet PC Local status, mobile drawer */}
+        {/* Right: Minimal controls in Simples; full controls in Pro */}
         <div className="flex items-center gap-2 shrink-0">
+          {isSimple && activePage === 'workbench' && onToggleDesktopRight && (
+            <button
+              type="button"
+              onClick={onToggleDesktopRight}
+              className={`hidden lg:inline-flex btn-tactile !py-1.5 !px-2.5 text-[11px] relative ${
+                rightPanelVisible ? '!border-accent !bg-accent-soft !text-accent' : ''
+              }`}
+              title={rightPanelVisible ? 'Ocultar monitor de vídeo' : 'Abrir monitor de vídeo'}
+            >
+              <MonitorPlay size={14} />
+              <span>Monitor</span>
+              {rightPanelHasActivity && !rightPanelVisible && (
+                <span className="w-2 h-2 rounded-full bg-accent pulse-dot ml-0.5" />
+              )}
+            </button>
+          )}
+
           <div
-            className="inline-flex rounded-[5px] border border-subtle bg-base p-0.5 shrink-0"
+            className="inline-flex rounded-[9px] border-[1.5px] border-subtle bg-base p-0.5 shrink-0"
             role="group"
             aria-label="Modo de interface"
             title="Alternar entre interface limpa (Simples) e controles técnicos completos (Pro)"
@@ -214,10 +368,8 @@ export function TopBar({
             <button
               type="button"
               onClick={() => onChangeUiMode('simple')}
-              className={`px-2 py-0.5 rounded-[3px] text-[11px] font-medium cursor-pointer transition-colors ${
-                uiMode === 'simple'
-                  ? 'bg-accent text-white'
-                  : 'text-sec hover:text-main'
+              className={`px-2.5 py-0.5 rounded-[6px] text-[11px] font-semibold cursor-pointer transition-colors ${
+                isSimple ? 'bg-accent text-white' : 'text-sec hover:text-main'
               }`}
             >
               Simples
@@ -225,8 +377,8 @@ export function TopBar({
             <button
               type="button"
               onClick={() => onChangeUiMode('pro')}
-              className={`px-2 py-0.5 rounded-[3px] text-[11px] font-mono-tech font-medium cursor-pointer transition-colors ${
-                uiMode === 'pro'
+              className={`px-2.5 py-0.5 rounded-[6px] text-[11px] font-mono-tech font-medium cursor-pointer transition-colors ${
+                !isSimple
                   ? 'bg-elevated text-main border border-subtle'
                   : 'text-sec hover:text-main'
               }`}
@@ -235,144 +387,163 @@ export function TopBar({
             </button>
           </div>
 
-          <div ref={themeRef} className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                setThemeOpen((prev) => !prev);
-                setEngineOpen(false);
-              }}
-              className="btn-tactile !p-1.5"
-              title="Aparência e Cores"
-              aria-label="Aparência e cores"
-            >
-              <Sun size={14} />
-            </button>
-
-            {themeOpen && (
-              <div
-                className="absolute right-0 mt-1.5 w-64 rounded-[6px] border border-subtle bg-panel p-3 z-50"
-                style={{ boxShadow: 'var(--shadow-popover)' }}
+          {isSimple ? (
+            <div ref={settingsRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsOpen((prev) => !prev);
+                  setEngineOpen(false);
+                }}
+                className={`btn-tactile !py-1.5 !px-2.5 text-[11px] ${
+                  settingsOpen ? '!border-accent !text-accent' : ''
+                }`}
+                aria-label="Ajustes e menu"
+                title="Menu, páginas, tema e chaves"
               >
-                <div className="text-[10px] font-mono-tech uppercase text-mut mb-2">
-                  Superfície
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 mb-3">
-                  <button
-                    type="button"
-                    onClick={() => onChangeTheme('dark')}
-                    className={`px-2 py-2 rounded-[5px] border text-[11px] font-medium flex items-center gap-1.5 cursor-pointer ${
-                      theme === 'dark'
-                        ? 'border-accent bg-elevated text-main'
-                        : 'border-subtle hover-elevated text-sec'
-                    }`}
-                  >
-                    <span className="w-3 h-3 rounded-[2px] bg-[#0D0E10] border border-[#3A404A] shrink-0" />
-                    <span className="truncate">Estúdio</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onChangeTheme('paper')}
-                    className={`px-2 py-2 rounded-[5px] border text-[11px] font-medium flex items-center gap-1.5 cursor-pointer ${
-                      theme === 'paper'
-                        ? 'border-accent bg-elevated text-main'
-                        : 'border-subtle hover-elevated text-sec'
-                    }`}
-                  >
-                    <span className="w-3 h-3 rounded-[2px] bg-[#F4F3EE] border border-[#C5C2B7] shrink-0" />
-                    <span className="truncate">Papel Quente</span>
-                  </button>
-                </div>
+                <Settings size={14} />
+                <span className="hidden sm:inline">Ajustes</span>
+              </button>
 
-                <div className="text-[10px] font-mono-tech uppercase text-mut mb-2">
-                  Cor de Acento
+              {settingsOpen && (
+                <div
+                  className="rig-card absolute right-0 mt-2 w-72 p-3 z-50 space-y-3"
+                  style={{ boxShadow: 'var(--shadow-popover)' }}
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between px-1 pb-1">
+                      <span className="text-[10px] font-mono-tech uppercase text-mut">
+                        Ir para
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-mono-tech text-sec">
+                        <span
+                          className={`w-2 h-2 rounded-full ${apiOnline ? 'pulse-dot' : ''}`}
+                          style={{
+                            backgroundColor: apiOnline ? 'var(--status-ok)' : 'var(--status-err)',
+                          }}
+                        />
+                        {apiOnline ? 'PC Local' : 'Offline'}
+                      </span>
+                    </div>
+                    {SETTINGS_NAV.map((item) => {
+                      const active = activePage === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            onSelectPage(item.id);
+                            setSettingsOpen(false);
+                          }}
+                          className={`w-full text-left px-2.5 py-2 rounded-[8px] flex items-center justify-between text-xs cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-accent-soft text-accent font-semibold'
+                              : 'hover-elevated text-main'
+                          }`}
+                        >
+                          <span>{item.label}</span>
+                          <span className="text-[10px] text-mut font-normal">{item.desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="pt-2.5 border-t border-subtle">{renderThemeControls()}</div>
                 </div>
-                <div className="grid grid-cols-5 gap-2">
-                  {ACCENT_OPTIONS.map((opt) => {
-                    const active = opt.id === accent;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        title={opt.label}
-                        aria-label={`Acento ${opt.label}`}
-                        onClick={() => onChangeAccent(opt.id)}
-                        className="h-7 rounded-[4px] border cursor-pointer transition-transform"
-                        style={{
-                          backgroundColor: opt.hex,
-                          borderColor: active ? 'var(--text-primary)' : 'transparent',
-                          transform: active ? 'scale(1.08)' : 'scale(1)',
-                        }}
-                      />
-                    );
-                  })}
-                </div>
-                <div className="mt-2 text-[11px] font-mono-tech text-sec text-center">
-                  {currentAccent.label} ({currentAccent.hex})
-                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <div ref={themeRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setThemeOpen((prev) => !prev);
+                    setEngineOpen(false);
+                  }}
+                  className="btn-tactile !p-1.5"
+                  title="Aparência e Cores"
+                  aria-label="Aparência e cores"
+                >
+                  <Sun size={14} />
+                </button>
+
+                {themeOpen && (
+                  <div
+                    className="rig-card absolute right-0 mt-2 w-64 p-3 z-50"
+                    style={{ boxShadow: 'var(--shadow-popover)' }}
+                  >
+                    {renderThemeControls()}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          <button
-            type="button"
-            onClick={() => onSelectPage('agentes')}
-            className="hidden sm:inline-flex btn-tactile !py-1 !px-2 font-mono-tech text-[11px]"
-            title="Chaves BYOA e configurações do motor"
-          >
-            API
-          </button>
+              <button
+                type="button"
+                onClick={() => onSelectPage('agentes')}
+                className="hidden sm:inline-flex btn-tactile !py-1.5 !px-2 font-mono-tech text-[11px]"
+                title="Chaves BYOA e configurações do motor"
+              >
+                API
+              </button>
 
-          <button
-            type="button"
-            onClick={() => onSelectPage('agentes')}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] border border-subtle bg-elevated hover-elevated text-[11px] font-mono-tech text-sec cursor-pointer"
-            title={apiOnline ? 'Motor Local Online' : 'Sem conexão com a API'}
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${apiOnline ? 'pulse-dot' : ''}`}
-              style={{
-                backgroundColor: apiOnline ? 'var(--status-ok)' : 'var(--status-err)',
-              }}
-            />
-            <span>PC Local</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => onSelectPage('agentes')}
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[9px] border-[1.5px] border-subtle bg-elevated hover-elevated text-[11px] font-mono-tech text-sec cursor-pointer"
+                title={apiOnline ? 'Motor Local Online' : 'Sem conexão com a API'}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${apiOnline ? 'pulse-dot' : ''}`}
+                  style={{
+                    backgroundColor: apiOnline ? 'var(--status-ok)' : 'var(--status-err)',
+                  }}
+                />
+                <span>PC Local</span>
+              </button>
+            </>
+          )}
 
           {activePage === 'workbench' && (
             <button
               type="button"
               onClick={onToggleRightDrawer}
-              className="lg:hidden btn-tactile !p-1.5"
-              title="Preferências e Preview"
+              className="lg:hidden btn-tactile !p-1.5 relative"
+              title="Monitor de vídeo"
               aria-label="Abrir preferências e preview"
             >
               <PanelRight size={15} />
+              {rightPanelHasActivity && (
+                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-accent" />
+              )}
             </button>
           )}
         </div>
       </header>
 
-      {/* Mobile Navigation Strip */}
-      <nav
-        className="md:hidden border-b border-subtle bg-panel flex items-center justify-around px-1 py-1 shrink-0 z-20"
-        aria-label="Navegação mobile"
-      >
-        {MOBILE_TABS.map((tab) => {
-          const active = activePage === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onSelectPage(tab.id)}
-              className={`px-2.5 py-1 rounded-[4px] text-[11px] font-medium cursor-pointer ${
-                active ? 'bg-accent-soft text-accent' : 'text-sec'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </nav>
+      {/* Mobile Navigation Strip — shown in Pro mode (in Simples, Ajustes menu keeps screen spacious) */}
+      {!isSimple && (
+        <nav
+          className="md:hidden border-b border-subtle bg-panel flex items-center justify-around px-1 py-1 shrink-0 z-20"
+          aria-label="Navegação mobile"
+        >
+          {MOBILE_TABS.map((tab) => {
+            const active = activePage === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onSelectPage(tab.id)}
+                className={`px-2.5 py-1 rounded-[7px] text-[11px] font-medium cursor-pointer ${
+                  active ? 'bg-accent-soft text-accent' : 'text-sec'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
+      )}
     </>
   );
 }

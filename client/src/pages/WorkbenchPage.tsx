@@ -45,6 +45,10 @@ interface WorkbenchPageProps {
   liveRender: LiveRenderPayload | null;
   leftDrawerOpen: boolean;
   rightDrawerOpen: boolean;
+  leftSidebarCollapsed?: boolean;
+  desktopRightOpen?: boolean;
+  onRightPanelActivityChange?: (hasActivity: boolean) => void;
+  onSetDesktopRightOpen?: (open: boolean | null) => void;
   pendingSlashCommand: string | null;
   onConsumePendingSlash: () => void;
   onCloseDrawers: () => void;
@@ -74,6 +78,10 @@ export function WorkbenchPage({
   liveRender,
   leftDrawerOpen,
   rightDrawerOpen,
+  leftSidebarCollapsed = false,
+  desktopRightOpen = true,
+  onRightPanelActivityChange,
+  onSetDesktopRightOpen,
   pendingSlashCommand,
   onConsumePendingSlash,
   onCloseDrawers,
@@ -955,6 +963,26 @@ export function WorkbenchPage({
   const exportFcpxmlUrl =
     queueItems.length > 0 ? rigApi.getQueueExportUrl(activeEngine, 'fcpxml') : null;
 
+  const activeLiveRender =
+    liveRender && liveRender.engine === activeEngine ? liveRender : null;
+  const hasRightActivity = Boolean(
+    previewMedia ||
+      activeLiveRender ||
+      (streamingTasks && streamingTasks.length > 0) ||
+      queueItems.length > 0
+  );
+  const prevActivityRef = useRef(hasRightActivity);
+
+  useEffect(() => {
+    onRightPanelActivityChange?.(hasRightActivity);
+    if (!prevActivityRef.current && hasRightActivity) {
+      onSetDesktopRightOpen?.(null);
+    }
+    prevActivityRef.current = hasRightActivity;
+  }, [hasRightActivity, onRightPanelActivityChange, onSetDesktopRightOpen]);
+
+  const isSimple = uiMode === 'simple';
+
   return (
     <section className="h-full flex relative overflow-hidden">
       <MobileDrawerBackdrop
@@ -962,10 +990,17 @@ export function WorkbenchPage({
         onClose={onCloseDrawers}
       />
 
-      <MobileDrawer side="left" open={leftDrawerOpen} onClose={onCloseDrawers}>
+      <MobileDrawer
+        side="left"
+        open={leftDrawerOpen}
+        compact={isSimple}
+        desktopHidden={isSimple && leftSidebarCollapsed}
+        onClose={onCloseDrawers}
+      >
         <Sidebar
           activeEngine={activeEngine}
           engineMeta={engineMeta}
+          uiMode={uiMode}
           libraryBuckets={libraryBuckets}
           conversations={conversations}
           activeConversationId={activeConversationId}
@@ -1018,7 +1053,13 @@ export function WorkbenchPage({
         onToast={onToast}
       />
 
-      <MobileDrawer side="right" open={rightDrawerOpen} onClose={onCloseDrawers}>
+      <MobileDrawer
+        side="right"
+        open={rightDrawerOpen}
+        compact={isSimple}
+        desktopHidden={isSimple && !desktopRightOpen}
+        onClose={onCloseDrawers}
+      >
         <RightPanel
           activeEngine={activeEngine}
           uiMode={uiMode}
@@ -1026,9 +1067,7 @@ export function WorkbenchPage({
           memories={memories}
           libraryItems={allEngineLibrary}
           previewMedia={previewMedia}
-          liveRender={
-            liveRender && liveRender.engine === activeEngine ? liveRender : null
-          }
+          liveRender={activeLiveRender}
           streamingTasks={streamingTasks}
           queueItems={queueItems}
           queueSummary={queueSummary}
@@ -1062,6 +1101,9 @@ export function WorkbenchPage({
             setLibraryModalOpen(true);
           }}
           onCloseMobile={onCloseDrawers}
+          onCloseDesktopRight={
+            isSimple ? () => onSetDesktopRightOpen?.(false) : undefined
+          }
           onToast={onToast}
         />
       </MobileDrawer>

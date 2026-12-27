@@ -34,6 +34,9 @@ export function App() {
   const [liveRender, setLiveRender] = useState<LiveRenderPayload | null>(null);
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
+  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
+  const [manualRightPanel, setManualRightPanel] = useState<boolean | null>(null);
+  const [rightPanelHasActivity, setRightPanelHasActivity] = useState(false);
   const [pendingSlashCommand, setPendingSlashCommand] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
@@ -259,6 +262,10 @@ export function App() {
   const engineMeta =
     systemStatus?.engines?.[activeEngine] ?? ENGINE_FALLBACK_META[activeEngine];
 
+  const uiMode: UiMode = settings.ui_mode ?? 'simple';
+  const rightPanelVisible =
+    uiMode === 'pro' ? true : (manualRightPanel ?? rightPanelHasActivity);
+
   return (
     <div className="h-screen flex flex-col overflow-hidden bg-base text-main">
       <TopBar
@@ -266,8 +273,11 @@ export function App() {
         activeEngine={activeEngine}
         theme={settings.theme}
         accent={settings.accent}
-        uiMode={settings.ui_mode ?? 'simple'}
+        uiMode={uiMode}
         apiOnline={apiOnline}
+        rightPanelVisible={rightPanelVisible}
+        rightPanelHasActivity={rightPanelHasActivity}
+        leftSidebarCollapsed={leftSidebarCollapsed}
         onSelectPage={(page) => {
           setActivePage(page);
           setLeftDrawerOpen(false);
@@ -276,7 +286,10 @@ export function App() {
         onSelectEngine={(engine) => void handleSelectEngine(engine)}
         onChangeTheme={(theme) => void handleChangeTheme(theme)}
         onChangeAccent={(accent) => void handleChangeAccent(accent)}
-        onChangeUiMode={(mode) => void handleChangeUiMode(mode)}
+        onChangeUiMode={(mode) => {
+          setManualRightPanel(null);
+          void handleChangeUiMode(mode);
+        }}
         onToggleLeftDrawer={() => {
           setRightDrawerOpen(false);
           setLeftDrawerOpen((prev) => !prev);
@@ -285,6 +298,8 @@ export function App() {
           setLeftDrawerOpen(false);
           setRightDrawerOpen((prev) => !prev);
         }}
+        onToggleDesktopLeft={() => setLeftSidebarCollapsed((prev) => !prev)}
+        onToggleDesktopRight={() => setManualRightPanel(!rightPanelVisible)}
       />
 
       <main className="flex-1 overflow-hidden relative">
@@ -294,12 +309,16 @@ export function App() {
             engineMeta={engineMeta}
             selectedModel={settings.default_model}
             tokenEconomy={settings.token_economy}
-            uiMode={settings.ui_mode ?? 'simple'}
+            uiMode={uiMode}
             refreshTick={refreshTick}
             agentStream={agentStream}
             liveRender={liveRender}
             leftDrawerOpen={leftDrawerOpen}
             rightDrawerOpen={rightDrawerOpen}
+            leftSidebarCollapsed={leftSidebarCollapsed}
+            desktopRightOpen={rightPanelVisible}
+            onRightPanelActivityChange={setRightPanelHasActivity}
+            onSetDesktopRightOpen={(open) => setManualRightPanel(open)}
             pendingSlashCommand={pendingSlashCommand}
             onConsumePendingSlash={() => setPendingSlashCommand(null)}
             onCloseDrawers={() => {
