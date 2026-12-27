@@ -166,11 +166,78 @@ export interface TelegramBotStatus {
   recentActivity: TelegramActivityEntry[];
 }
 
+export interface McpServerEntry {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  headers?: Record<string, string>;
+}
+
 export interface ConnectorsSetting {
   googleDrive: { enabled: boolean; folder: string };
   youtube: { enabled: boolean; uploadAsDraft: boolean };
   watchFolder: { enabled: boolean; path: string };
   webhookUrl: string;
+  mcpServers: McpServerEntry[];
+}
+
+export type MemoryScope = 'editor' | 'creator' | 'global';
+export type MemoryCategory =
+  | 'style'
+  | 'brand'
+  | 'audience'
+  | 'preference'
+  | 'fact'
+  | 'feedback';
+
+export interface MemoryItem {
+  id: string;
+  engine: MemoryScope;
+  category: MemoryCategory;
+  key: string;
+  content: string;
+  source: string;
+  pinned: boolean;
+  created_at: string;
+  updated_at: string;
+  last_used_at: string | null;
+}
+
+export interface TimelineRecord {
+  id: string;
+  conversation_id: string | null;
+  engine: EngineId;
+  title: string;
+  version: number;
+  data: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MotionGraphicOverlay {
+  type: 'hook_banner' | 'lower_third' | 'callout_badge' | 'chapter_card';
+  text: string;
+  subtitle?: string;
+  startSec: number;
+  endSec: number;
+  accentHex?: string;
+}
+
+export interface McpDiscoverResponse {
+  ok: boolean;
+  serverInfo?: { name?: string; version?: string };
+  tools: Array<{ name: string; description: string }>;
+  latencyMs: number;
+  message: string;
+}
+
+export interface McpConfigResponse {
+  httpUrl: string;
+  lanHttpUrl: string;
+  stdioPath: string;
+  httpSnippet: string;
+  stdioSnippet: string;
 }
 
 export interface RigSettings {
@@ -209,6 +276,7 @@ export interface SettingsPatch {
     youtube?: Partial<ConnectorsSetting['youtube']>;
     watchFolder?: Partial<ConnectorsSetting['watchFolder']>;
     webhookUrl?: string;
+    mcpServers?: McpServerEntry[];
   };
 }
 
@@ -235,6 +303,20 @@ export interface EditPlanItem {
   end?: string;
   format?: string;
   notes?: string;
+  handle?: string;
+  library_item_id?: string;
+  input_path?: string;
+  transcript_id?: string;
+  removeSilences?: boolean;
+  normalizeAudio?: boolean;
+  progressBar?: boolean;
+  dynamicCaptions?: boolean;
+  captionStyle?: 'editorial' | 'pop_yellow' | 'clean';
+  accentHex?: string;
+  overlays?: MotionGraphicOverlay[];
+  bgMusicPath?: string;
+  bgMusicVolume?: number;
+  voiceoverPath?: string;
 }
 
 export interface EditPlan {
@@ -707,6 +789,74 @@ export const rigApi = {
       method: 'POST',
       body: JSON.stringify(webhookUrl ? { webhookUrl } : {}),
     }),
+
+  seedStarterSkills: () =>
+    requestJson<{ ok: boolean; inserted: number }>('/api/library/seed-skills', {
+      method: 'POST',
+    }),
+
+  listMemories: (engine?: MemoryScope, category?: MemoryCategory, q?: string) => {
+    const qs = new URLSearchParams();
+    if (engine) qs.set('engine', engine);
+    if (category) qs.set('category', category);
+    if (q) qs.set('q', q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<{ memories: MemoryItem[] }>(`/api/memories${suffix}`);
+  },
+  createMemory: (payload: {
+    engine: MemoryScope;
+    category: MemoryCategory;
+    key: string;
+    content: string;
+    pinned?: boolean;
+  }) =>
+    requestJson<MemoryItem>('/api/memories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateMemory: (
+    id: string,
+    patch: {
+      engine?: MemoryScope;
+      category?: MemoryCategory;
+      key?: string;
+      content?: string;
+      pinned?: boolean;
+    }
+  ) =>
+    requestJson<MemoryItem>(`/api/memories/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteMemory: (id: string) =>
+    requestJson<{ ok: boolean; id: string }>(
+      `/api/memories/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+
+  listTimelines: (conversationId?: string, engine?: EngineId) => {
+    const qs = new URLSearchParams();
+    if (conversationId) qs.set('conversationId', conversationId);
+    if (engine) qs.set('engine', engine);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<{ timelines: TimelineRecord[] }>(`/api/timelines${suffix}`);
+  },
+  restoreTimeline: (id: string) =>
+    requestJson<TimelineRecord>(`/api/timelines/${encodeURIComponent(id)}/restore`, {
+      method: 'POST',
+    }),
+
+  discoverMcpServer: (payload: {
+    serverId?: string;
+    name?: string;
+    url?: string;
+    headers?: Record<string, string>;
+  }) =>
+    requestJson<McpDiscoverResponse>('/api/integrations/mcp/discover', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getMcpConfig: () => requestJson<McpConfigResponse>('/api/integrations/mcp/config'),
 };
 
 export interface AgentStreamPayload {
@@ -724,6 +874,8 @@ export interface RigEventHandlers {
   onConversationUpdated?: (payload: unknown) => void;
   onLibraryUpdated?: (payload: unknown) => void;
   onPreferencesUpdated?: (payload: unknown) => void;
+  onMemoriesUpdated?: (payload: unknown) => void;
+  onTimelineUpdated?: (payload: unknown) => void;
   onQueueUpdated?: (payload: unknown) => void;
   onAgentStream?: (payload: AgentStreamPayload) => void;
   onConnectionChange?: (connected: boolean) => void;
@@ -766,6 +918,22 @@ export function subscribeEvents(handlers: RigEventHandlers): () => void {
       handlers.onPreferencesUpdated?.(JSON.parse((event as MessageEvent).data));
     } catch {
       handlers.onPreferencesUpdated?.(null);
+    }
+  });
+
+  source.addEventListener('memories:updated', (event) => {
+    try {
+      handlers.onMemoriesUpdated?.(JSON.parse((event as MessageEvent).data));
+    } catch {
+      handlers.onMemoriesUpdated?.(null);
+    }
+  });
+
+  source.addEventListener('timeline:updated', (event) => {
+    try {
+      handlers.onTimelineUpdated?.(JSON.parse((event as MessageEvent).data));
+    } catch {
+      handlers.onTimelineUpdated?.(null);
     }
   });
 

@@ -83,6 +83,9 @@ export function readRawSettings(db: Database.Database): RigSettings {
         typeof storedConnectors.webhookUrl === 'string'
           ? storedConnectors.webhookUrl
           : DEFAULT_SETTINGS.connectors.webhookUrl,
+      mcpServers: Array.isArray(storedConnectors.mcpServers)
+        ? storedConnectors.mcpServers
+        : DEFAULT_SETTINGS.connectors.mcpServers,
     },
   };
 }

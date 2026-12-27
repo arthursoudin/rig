@@ -8,14 +8,18 @@ import { ZodError } from 'zod';
 import { AgentOrchestrator } from './agents/orchestrator.js';
 import { TelegramIntegration } from './integrations/telegram.js';
 import type { RenderQueueWorker } from './media/queueWorker.js';
+import type { WatchFolderService } from './media/watchFolder.js';
+import { handleMcpJsonRpc, type McpJsonRpcRequest } from './mcp/server.js';
 import { createAgentsRouter } from './routes/agents.js';
 import { createConversationsRouter } from './routes/conversations.js';
 import { createHealthRouter } from './routes/health.js';
 import { createIntegrationsRouter } from './routes/integrations.js';
 import { createLibraryRouter } from './routes/library.js';
+import { createMemoriesRouter } from './routes/memories.js';
 import { createPreferencesRouter } from './routes/preferences.js';
 import { createQueueRouter } from './routes/queue.js';
 import { createSettingsRouter } from './routes/settings.js';
+import { createTimelinesRouter } from './routes/timelines.js';
 import { createWorkflowsRouter } from './routes/workflows.js';
 import { EventBus } from './services/events.js';
 
@@ -29,6 +33,7 @@ export interface CreateAppOptions {
   queueWorker?: RenderQueueWorker;
   telegram?: TelegramIntegration;
   telegramApiBaseUrl?: string;
+  watchFolder?: WatchFolderService;
 }
 
 export interface CreatedApp {
@@ -65,6 +70,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     orchestrator,
     queueWorker: options.queueWorker,
     telegram,
+    watchFolder: options.watchFolder,
   };
 
   const app = express();
@@ -89,10 +95,32 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   app.use('/api/integrations', createIntegrationsRouter(deps));
   app.use('/api/conversations', createConversationsRouter(deps));
   app.use('/api/library', createLibraryRouter(deps));
+  app.use('/api/memories', createMemoriesRouter(deps));
+  app.use('/api/timelines', createTimelinesRouter(deps));
   app.use('/api/preferences', createPreferencesRouter(deps));
   app.use('/api/workflows', createWorkflowsRouter(deps));
   app.use('/api/queue', createQueueRouter(deps));
   app.use('/api/settings', createSettingsRouter(deps));
+
+  app.post('/api/mcp', async (req, res, next) => {
+    try {
+      const rpcRes = await handleMcpJsonRpc(
+        (req.body ?? {}) as McpJsonRpcRequest,
+        {
+          db: options.db,
+          storageDir: options.storageDir,
+          events,
+        }
+      );
+      if (rpcRes === null) {
+        res.status(204).end();
+        return;
+      }
+      res.json(rpcRes);
+    } catch (err) {
+      next(err);
+    }
+  });
 
   app.use('/api/*', (_req, res) => {
     res.status(404).json({ error: 'Endpoint de API não encontrado.' });

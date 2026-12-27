@@ -9,13 +9,19 @@ import {
 } from './config.js';
 import { createDatabase } from './db/index.js';
 import { RenderQueueWorker } from './media/queueWorker.js';
+import { WatchFolderService } from './media/watchFolder.js';
 import { getLanAddresses } from './routes/health.js';
 import { EventBus } from './services/events.js';
 
 ensureStorageDirs(STORAGE_DIR, DB_PATH);
-const db = createDatabase(DB_PATH);
+const db = createDatabase(DB_PATH, { seedSkills: true });
 const events = new EventBus();
 const queueWorker = new RenderQueueWorker({
+  db,
+  storageDir: STORAGE_DIR,
+  events,
+});
+const watchFolder = new WatchFolderService({
   db,
   storageDir: STORAGE_DIR,
   events,
@@ -29,9 +35,11 @@ const { app, telegram } = createApp({
   port: PORT,
   events,
   queueWorker,
+  watchFolder,
 });
 
 queueWorker.start();
+watchFolder.syncFromSettings();
 void telegram.syncFromSettings();
 
 const server = app.listen(PORT, HOST, () => {
@@ -48,6 +56,7 @@ const server = app.listen(PORT, HOST, () => {
   console.log(`  SQLite:  ${DB_PATH}`);
   console.log(`  Storage: ${STORAGE_DIR}`);
   console.log(`  Worker:  ativo (FFmpeg queue)`);
+  console.log(`  MCP:     http://localhost:${PORT}/api/mcp`);
   console.log('');
 });
 
@@ -57,6 +66,7 @@ function shutdown(signal: string): void {
   shuttingDown = true;
   console.log(`\n[RIG] Encerrando servidor (${signal})...`);
   void telegram.stop();
+  watchFolder.stop();
   queueWorker.stop();
   events.closeAll();
   server.close(() => {

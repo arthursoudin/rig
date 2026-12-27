@@ -4,9 +4,13 @@ import {
   rigApi,
   type AgentStreamPayload,
   type Conversation,
+  type EditPlanItem,
   type EngineId,
   type EngineMeta,
   type LibraryItem,
+  type MemoryCategory,
+  type MemoryItem,
+  type MemoryScope,
   type Message,
   type MessageTask,
   type Preference,
@@ -68,6 +72,7 @@ export function WorkbenchPage({
   const [allEngineLibrary, setAllEngineLibrary] = useState<LibraryItem[]>([]);
   const [workflows, setWorkflows] = useState<Workflow[]>([]);
   const [preferences, setPreferences] = useState<Preference[]>([]);
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [queueItems, setQueueItems] = useState<RenderJob[]>([]);
   const [queueSummary, setQueueSummary] = useState<QueueSummary>(EMPTY_SUMMARY);
   const [previewMedia, setPreviewMedia] = useState<PreviewMedia | null>(null);
@@ -152,6 +157,15 @@ export function WorkbenchPage({
     [activeEngine]
   );
 
+  const loadMemories = useCallback(async () => {
+    try {
+      const res = await rigApi.listMemories(activeEngine);
+      setMemories(res.memories);
+    } catch {
+      setMemories([]);
+    }
+  }, [activeEngine]);
+
   const loadQueue = useCallback(async () => {
     try {
       const res = await rigApi.listQueue({ engine: activeEngine });
@@ -200,6 +214,7 @@ export function WorkbenchPage({
         loadLibrary(),
         loadWorkflows(),
         loadQueue(),
+        loadMemories(),
       ]);
       if (cancelled) return;
       if (convItems.length > 0) {
@@ -225,6 +240,7 @@ export function WorkbenchPage({
     void loadLibrary();
     void loadQueue();
     void loadWorkflows();
+    void loadMemories();
     void loadPreferences(activeConvRef.current);
     if (activeConvRef.current) {
       void loadConversationDetail(activeConvRef.current);
@@ -612,6 +628,70 @@ export function WorkbenchPage({
     }
   }
 
+  async function handleAddMemory(payload: {
+    engine: MemoryScope;
+    category: MemoryCategory;
+    key: string;
+    content: string;
+    pinned?: boolean;
+  }) {
+    try {
+      await rigApi.createMemory(payload);
+      await loadMemories();
+      onToast(`Memória "${payload.key}" salva.`, 'success');
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Erro ao salvar memória.',
+        'error'
+      );
+    }
+  }
+
+  async function handleUpdateMemory(
+    id: string,
+    patch: { pinned?: boolean; content?: string }
+  ) {
+    try {
+      await rigApi.updateMemory(id, patch);
+      await loadMemories();
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Erro ao atualizar memória.',
+        'error'
+      );
+    }
+  }
+
+  async function handleDeleteMemory(id: string) {
+    try {
+      await rigApi.deleteMemory(id);
+      await loadMemories();
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Erro ao remover memória.',
+        'error'
+      );
+    }
+  }
+
+  async function handleUpdatePlan(message: Message, items: EditPlanItem[]) {
+    if (!activeConversation) return;
+    try {
+      const existingPlan =
+        message.plan && typeof message.plan === 'object' ? message.plan : {};
+      const nextPlan = { ...existingPlan, items };
+      const updatedMsg = await rigApi.updateMessage(activeConversation.id, message.id, {
+        plan: nextPlan,
+      });
+      setMessages((prev) => prev.map((m) => (m.id === message.id ? updatedMsg : m)));
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Erro ao atualizar opções do plano.',
+        'error'
+      );
+    }
+  }
+
   async function handleReviewJob(
     jobId: string,
     reviewStatus: 'approved' | 'needs_revision'
@@ -709,6 +789,7 @@ export function WorkbenchPage({
         onUpdateMessageContent={handleUpdateMessageContent}
         onDeleteMessage={handleDeleteMessage}
         onRegenerateMessage={handleRegenerateMessage}
+        onUpdatePlan={handleUpdatePlan}
         onApprovePlan={(message) => handleApprovePlan(message)}
         onRevisePlan={handleRevisePlan}
         onUploadAttachment={handleUploadAttachment}
@@ -717,13 +798,18 @@ export function WorkbenchPage({
 
       <MobileDrawer side="right" open={rightDrawerOpen} onClose={onCloseDrawers}>
         <RightPanel
+          activeEngine={activeEngine}
           preferences={preferences}
+          memories={memories}
           previewMedia={previewMedia}
           queueItems={queueItems}
           queueSummary={queueSummary}
           onAddPreference={handleAddPreference}
           onUpdatePreference={handleUpdatePreference}
           onDeletePreference={handleDeletePreference}
+          onAddMemory={handleAddMemory}
+          onUpdateMemory={handleUpdateMemory}
+          onDeleteMemory={handleDeleteMemory}
           onReviewJob={handleReviewJob}
           onRetryJob={handleRetryJob}
           onDeleteJob={handleDeleteJob}

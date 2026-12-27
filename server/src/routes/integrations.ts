@@ -1,7 +1,14 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Router } from 'express';
 import { z } from 'zod';
+import { discoverMcpTools } from '../mcp/client.js';
 import { isMaskedValue, readRawSettings } from '../services/settingsStore.js';
+import { getLanAddresses } from './health.js';
 import type { RouteDeps } from './context.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 export function createIntegrationsRouter(deps: RouteDeps): Router {
   const router = Router();
@@ -112,6 +119,92 @@ export function createIntegrationsRouter(deps: RouteDeps): Router {
     } catch (err) {
       next(err);
     }
+  });
+
+  router.post('/mcp/discover', async (req, res, next) => {
+    try {
+      const parsed = z
+        .object({
+          serverId: z.string().max(120).optional(),
+          name: z.string().max(120).optional(),
+          url: z.string().url().max(500).optional(),
+          headers: z.record(z.string()).optional(),
+        })
+        .parse(req.body ?? {});
+
+      let targetName = parsed.name?.trim() || 'MCP Server';
+      let targetUrl = parsed.url?.trim() || '';
+      let targetHeaders = parsed.headers;
+
+      if (parsed.serverId && !targetUrl) {
+        const settings = readRawSettings(deps.db);
+        const match = (settings.connectors.mcpServers ?? []).find(
+          (s) => s.id === parsed.serverId
+        );
+        if (!match) {
+          res.status(404).json({ ok: false, tools: [], latencyMs: 0, message: 'Servidor MCP não encontrado.' });
+          return;
+        }
+        targetName = match.name;
+        targetUrl = match.url;
+        targetHeaders = match.headers;
+      }
+
+      if (!targetUrl) {
+        res.status(400).json({ ok: false, tools: [], latencyMs: 0, message: 'Informe a URL do servidor MCP.' });
+        return;
+      }
+
+      const result = await discoverMcpTools({
+        name: targetName,
+        url: targetUrl,
+        headers: targetHeaders,
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/mcp/config', (_req, res) => {
+    const lanIps = getLanAddresses();
+    const primaryHost = lanIps[0] ?? '127.0.0.1';
+    const localHttpUrl = `http://127.0.0.1:${deps.port}/api/mcp`;
+    const lanHttpUrl = `http://${primaryHost}:${deps.port}/api/mcp`;
+    const stdioPath = path.resolve(__dirname, '../mcp/stdio.js');
+
+    const httpSnippet = JSON.stringify(
+      {
+        mcpServers: {
+          rig: {
+            url: localHttpUrl,
+          },
+        },
+      },
+      null,
+      2
+    );
+
+    const stdioSnippet = JSON.stringify(
+      {
+        mcpServers: {
+          rig: {
+            command: 'node',
+            args: [stdioPath],
+          },
+        },
+      },
+      null,
+      2
+    );
+
+    res.json({
+      httpUrl: localHttpUrl,
+      lanHttpUrl,
+      stdioPath,
+      httpSnippet,
+      stdioSnippet,
+    });
   });
 
   return router;

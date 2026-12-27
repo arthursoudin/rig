@@ -12,6 +12,7 @@ import {
   Send,
   Square,
   Trash2,
+  Upload,
   X,
   XCircle,
 } from 'lucide-react';
@@ -54,6 +55,7 @@ interface ChatWorkspaceProps {
   onUpdateMessageContent: (messageId: string, content: string) => Promise<void>;
   onDeleteMessage: (messageId: string) => Promise<void>;
   onRegenerateMessage: (message: Message) => Promise<void>;
+  onUpdatePlan: (message: Message, items: EditPlanItem[]) => Promise<void>;
   onApprovePlan: (message: Message, items: EditPlanItem[]) => Promise<void>;
   onRevisePlan: (message: Message) => Promise<void>;
   onUploadAttachment: (file: File) => Promise<void>;
@@ -139,6 +141,7 @@ export function ChatWorkspace({
   onUpdateMessageContent,
   onDeleteMessage,
   onRegenerateMessage,
+  onUpdatePlan,
   onApprovePlan,
   onRevisePlan,
   onUploadAttachment,
@@ -160,6 +163,19 @@ export function ChatWorkspace({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(0);
   const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const dragDepthRef = useRef(0);
+
+  const skillRecipes = useMemo(
+    () =>
+      libraryItems.filter(
+        (item) =>
+          item.category === 'cut_skills' ||
+          item.category === 'creation_skills' ||
+          item.category === 'styles'
+      ),
+    [libraryItems]
+  );
 
   useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -327,7 +343,45 @@ export function ChatWorkspace({
     engineMeta.submodes.find((s) => s.id === activeSubmode)?.label ?? activeSubmode;
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 bg-base h-full relative overflow-hidden">
+    <div
+      className="flex-1 flex flex-col min-w-0 bg-base h-full relative overflow-hidden"
+      onDragEnter={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        dragDepthRef.current += 1;
+        setDragActive(true);
+      }}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+      }}
+      onDragLeave={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setDragActive(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+        e.preventDefault();
+        dragDepthRef.current = 0;
+        setDragActive(false);
+        const file = e.dataTransfer.files[0];
+        if (file) void onUploadAttachment(file);
+      }}
+    >
+      {dragActive && (
+        <div className="absolute inset-3 z-40 rounded-[6px] border-2 border-dashed border-accent bg-base/90 flex flex-col items-center justify-center gap-2 pointer-events-none">
+          <Upload size={26} className="text-accent" />
+          <div className="font-mono-tech text-xs font-semibold uppercase tracking-wide text-main">
+            Solte seu vídeo aqui para importar
+          </div>
+          <div className="text-[11px] text-sec">
+            Ele será salvo na biblioteca e referenciado automaticamente no chat com @
+          </div>
+        </div>
+      )}
+
       {/* Compact Session Strip */}
       <div className="h-10 px-3 sm:px-6 border-b border-subtle bg-panel/60 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -431,7 +485,7 @@ export function ChatWorkspace({
       {/* Messages Feed */}
       <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-5 space-y-5">
         {messages.length === 0 ? (
-          <div className="max-w-xl mx-auto py-8 sm:py-14 space-y-5">
+          <div className="max-w-2xl mx-auto py-6 sm:py-10 space-y-6">
             <div className="space-y-1.5">
               <div className="font-mono-tech text-[11px] uppercase tracking-wider text-accent">
                 {engineMeta.label} // Pronto
@@ -442,16 +496,117 @@ export function ChatWorkspace({
                   : 'Qual vídeo vamos criar do zero hoje?'}
               </h2>
               <p className="text-xs text-sec leading-relaxed">
-                Use <span className="font-mono-tech px-1 py-0.5 rounded bg-elevated border border-subtle text-main">@</span> para puxar arquivos, vozes, estilos ou skills da biblioteca, e{' '}
-                <span className="font-mono-tech px-1 py-0.5 rounded bg-elevated border border-subtle text-main">/</span> para disparar um fluxo salvo. Todo plano passa pela sua aprovação antes de renderizar.
+                Arraste um vídeo aqui, clique em uma receita pronta ou use{' '}
+                <span className="font-mono-tech px-1 py-0.5 rounded bg-elevated border border-subtle text-main">@</span> e{' '}
+                <span className="font-mono-tech px-1 py-0.5 rounded bg-elevated border border-subtle text-main">/</span>. Todo plano passa pela sua aprovação antes de renderizar.
               </p>
             </div>
+
+            {/* 3-step layperson guide */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="rounded-[5px] border border-subtle bg-panel p-2.5 space-y-0.5">
+                <div className="font-mono-tech text-[10px] text-accent font-semibold">
+                  1. SOLTE UM VÍDEO
+                </div>
+                <div className="text-[11px] text-sec">
+                  Arraste direto no chat ou clique no clipe abaixo.
+                </div>
+              </div>
+              <div className="rounded-[5px] border border-subtle bg-panel p-2.5 space-y-0.5">
+                <div className="font-mono-tech text-[10px] text-accent font-semibold">
+                  2. ESCOLHA UMA RECEITA
+                </div>
+                <div className="text-[11px] text-sec">
+                  Aplica cortes, legendas e motion com 1 clique.
+                </div>
+              </div>
+              <div className="rounded-[5px] border border-subtle bg-panel p-2.5 space-y-0.5">
+                <div className="font-mono-tech text-[10px] text-accent font-semibold">
+                  3. APROVE E BAIXE
+                </div>
+                <div className="text-[11px] text-sec">
+                  Ajuste os botões do plano e gere o MP4 final.
+                </div>
+              </div>
+            </div>
+
+            {/* One-click Skill Recipe Cards */}
+            {skillRecipes.length > 0 && (
+              <div className="space-y-2">
+                <div className="font-mono-tech text-[10px] uppercase text-mut">
+                  Receitas prontas (1 clique)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {skillRecipes.slice(0, 6).map((skill) => {
+                    const label =
+                      typeof skill.metadata.beginnerLabel === 'string' && skill.metadata.beginnerLabel
+                        ? skill.metadata.beginnerLabel
+                        : skill.name;
+                    const desc =
+                      typeof skill.metadata.description === 'string'
+                        ? skill.metadata.description
+                        : '';
+                    const preset =
+                      skill.metadata.preset && typeof skill.metadata.preset === 'object'
+                        ? (skill.metadata.preset as Record<string, unknown>)
+                        : null;
+                    const badges: string[] = [];
+                    if (preset?.removeSilences) badges.push('Jump Cuts');
+                    if (Array.isArray(preset?.overlays) && preset.overlays.length > 0)
+                      badges.push('Motion');
+                    if (preset?.dynamicCaptions) badges.push('Legendas');
+                    if (preset?.normalizeAudio) badges.push('-14 LUFS');
+                    return (
+                      <button
+                        key={skill.id}
+                        type="button"
+                        onClick={() => {
+                          onDraftChange(
+                            draftText.trim()
+                              ? `${draftText.trim()} @${skill.handle} `
+                              : `Aplique @${skill.handle} neste vídeo e monte o plano.`
+                          );
+                          textareaRef.current?.focus();
+                        }}
+                        className="text-left p-3 rounded-[5px] border border-subtle bg-panel hover-elevated hover:border-strong cursor-pointer transition-colors space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-main truncate">
+                            {label}
+                          </span>
+                          <span className="font-mono-tech text-[10px] text-accent shrink-0">
+                            @{skill.handle}
+                          </span>
+                        </div>
+                        {desc && (
+                          <p className="text-[11px] text-sec leading-snug line-clamp-2">
+                            {desc}
+                          </p>
+                        )}
+                        {badges.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {badges.map((b) => (
+                              <span
+                                key={b}
+                                className="font-mono-tech text-[9px] px-1.5 py-0.5 rounded bg-elevated border border-subtle text-sec"
+                              >
+                                {b}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-2">
               <div className="font-mono-tech text-[10px] uppercase text-mut">
                 Sugestões rápidas
               </div>
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 {QUICK_PROMPTS[activeEngine].map((prompt) => (
                   <button
                     key={prompt}
@@ -460,7 +615,7 @@ export function ChatWorkspace({
                       onDraftChange(prompt);
                       textareaRef.current?.focus();
                     }}
-                    className="text-left px-3 py-2 rounded-[5px] border border-subtle bg-panel hover-elevated text-xs text-main cursor-pointer transition-colors"
+                    className="text-left px-3 py-1.5 rounded-[5px] border border-subtle bg-panel hover-elevated text-xs text-main cursor-pointer transition-colors"
                   >
                     <span className={prompt.startsWith('/') ? 'font-mono-tech text-accent' : ''}>
                       {prompt}
@@ -637,6 +792,112 @@ export function ChatWorkspace({
                           </div>
                         ))}
                       </div>
+
+                      {/* Production Option Chips (editable while pending) */}
+                      {(() => {
+                        const first = parsedPlan.items[0] ?? ({} as EditPlanItem);
+                        const hasMotion = parsedPlan.items.some(
+                          (it) => Array.isArray(it.overlays) && it.overlays.length > 0
+                        );
+                        const toggles: Array<{
+                          key: string;
+                          label: string;
+                          active: boolean;
+                          apply: (next: boolean) => EditPlanItem[];
+                        }> = [
+                          {
+                            key: 'jump-cuts',
+                            label: 'Jump Cuts',
+                            active: Boolean(first.removeSilences),
+                            apply: (next) =>
+                              parsedPlan.items.map((it) => ({
+                                ...it,
+                                removeSilences: next,
+                              })),
+                          },
+                          {
+                            key: 'motion',
+                            label: 'Motion Graphics',
+                            active: hasMotion,
+                            apply: (next) =>
+                              parsedPlan.items.map((it) => ({
+                                ...it,
+                                overlays: next
+                                  ? it.overlays && it.overlays.length > 0
+                                    ? it.overlays
+                                    : [
+                                        {
+                                          type: 'hook_banner',
+                                          text: it.title.slice(0, 32),
+                                          startSec: 0,
+                                          endSec: 2.8,
+                                        },
+                                      ]
+                                  : undefined,
+                              })),
+                          },
+                          {
+                            key: 'captions',
+                            label: 'Legendas Dinâmicas',
+                            active: Boolean(first.dynamicCaptions),
+                            apply: (next) =>
+                              parsedPlan.items.map((it) => ({
+                                ...it,
+                                dynamicCaptions: next,
+                                captionStyle: next ? it.captionStyle ?? 'editorial' : it.captionStyle,
+                              })),
+                          },
+                          {
+                            key: 'progress',
+                            label: 'Barra de Progresso',
+                            active: Boolean(first.progressBar),
+                            apply: (next) =>
+                              parsedPlan.items.map((it) => ({
+                                ...it,
+                                progressBar: next,
+                              })),
+                          },
+                          {
+                            key: 'loudnorm',
+                            label: 'Áudio -14 LUFS',
+                            active: Boolean(first.normalizeAudio),
+                            apply: (next) =>
+                              parsedPlan.items.map((it) => ({
+                                ...it,
+                                normalizeAudio: next,
+                              })),
+                          },
+                        ];
+
+                        return (
+                          <div className="px-2.5 pb-2.5 flex flex-wrap items-center gap-1.5">
+                            {toggles.map((t) =>
+                              message.plan_status === 'pending' ? (
+                                <button
+                                  key={t.key}
+                                  type="button"
+                                  onClick={() => void onUpdatePlan(message, t.apply(!t.active))}
+                                  className={`px-2 py-1 rounded-[4px] border font-mono-tech text-[10px] cursor-pointer transition-colors ${
+                                    t.active
+                                      ? 'border-accent bg-accent-soft text-accent'
+                                      : 'border-subtle bg-panel text-sec hover:text-main'
+                                  }`}
+                                >
+                                  {t.active ? '✓ ' : '+ '}
+                                  {t.label}
+                                </button>
+                              ) : t.active ? (
+                                <span
+                                  key={t.key}
+                                  className="px-2 py-0.5 rounded-[4px] border border-subtle bg-panel font-mono-tech text-[9px] text-sec"
+                                >
+                                  ✓ {t.label}
+                                </span>
+                              ) : null
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {message.plan_status === 'pending' && (
                         <div className="px-3 py-2 border-t border-subtle flex flex-wrap items-center gap-2 bg-panel/60">

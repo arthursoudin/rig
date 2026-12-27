@@ -211,11 +211,81 @@ export interface TelegramSetting {
   configured?: boolean;
 }
 
+export interface McpServerEntry {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  headers?: Record<string, string>;
+}
+
 export interface ConnectorsSetting {
   googleDrive: { enabled: boolean; folder: string };
   youtube: { enabled: boolean; uploadAsDraft: boolean };
   watchFolder: { enabled: boolean; path: string };
   webhookUrl: string;
+  mcpServers: McpServerEntry[];
+}
+
+export type MemoryScope = 'editor' | 'creator' | 'global';
+export type MemoryCategory =
+  | 'style'
+  | 'brand'
+  | 'audience'
+  | 'preference'
+  | 'fact'
+  | 'feedback';
+
+export interface MemoryItem {
+  id: string;
+  engine: MemoryScope;
+  category: MemoryCategory;
+  key: string;
+  content: string;
+  source: string;
+  pinned: boolean;
+  created_at: string;
+  updated_at: string;
+  last_used_at: string | null;
+}
+
+export interface TimelineRecord {
+  id: string;
+  conversation_id: string | null;
+  engine: EngineId;
+  title: string;
+  version: number;
+  data: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MotionGraphicOverlay {
+  type: 'hook_banner' | 'lower_third' | 'callout_badge' | 'chapter_card';
+  text: string;
+  subtitle?: string;
+  startSec: number;
+  endSec: number;
+  accentHex?: string;
+}
+
+export interface WordCaptionSegment {
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export interface ClipMotionOptions {
+  removeSilences?: boolean;
+  normalizeAudio?: boolean;
+  progressBar?: boolean;
+  dynamicCaptions?: boolean;
+  captionStyle?: 'editorial' | 'pop_yellow' | 'clean';
+  accentHex?: string;
+  overlays?: MotionGraphicOverlay[];
+  bgMusicPath?: string;
+  bgMusicVolume?: number;
+  voiceoverPath?: string;
 }
 
 export interface RigSettings {

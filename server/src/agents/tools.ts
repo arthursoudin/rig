@@ -1,16 +1,26 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { resolveSafeStoragePath } from '../config.js';
 import {
   detectSilences,
+  extractFrames,
   formatSecondsToTimecode,
   isFfmpegAvailable,
   probeMedia,
 } from '../media/ffmpeg.js';
+import { generateTtsAudio } from '../media/tts.js';
 import { transcribeAudio, type WhisperTranscriptSegment } from '../media/whisper.js';
 import type { EventBus } from '../services/events.js';
-import type { EngineId } from '../types.js';
+import { readRawSettings } from '../services/settingsStore.js';
+import type {
+  ClipMotionOptions,
+  EngineId,
+  MemoryCategory,
+  MemoryScope,
+  MotionGraphicOverlay,
+} from '../types.js';
 
 export interface RigToolDefinition {
   name: string;
@@ -127,9 +137,111 @@ export const RIG_TOOL_DEFINITIONS: ReadonlyArray<RigToolDefinition> = [
       required: ['engine'],
     },
   },
+  {
+    name: 'remember_memory',
+    description: 'Salva ou atualiza uma memória de longo prazo (estilo, marca, audiência, preferência ou feedback).',
+    parameters: {
+      type: 'object',
+      properties: {
+        category: {
+          type: 'string',
+          description: 'Categoria: style, brand, audience, preference, fact ou feedback.',
+        },
+        key: {
+          type: 'string',
+          description: 'Chave curta única da memória (ex.: tom_voz, paleta_canal).',
+        },
+        content: {
+          type: 'string',
+          description: 'Conteúdo objetivo para lembrar em sessões futuras.',
+        },
+        pinned: {
+          type: 'boolean',
+          description: 'Fixar memória para sempre entrar no contexto do agente.',
+        },
+        engine: {
+          type: 'string',
+          description: 'Escopo opcional: editor, creator ou global.',
+        },
+      },
+      required: ['category', 'key', 'content'],
+    },
+  },
+  {
+    name: 'recall_memory',
+    description: 'Busca memórias de longo prazo salvas para o motor ativo e global.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Termo de busca opcional.',
+        },
+        category: {
+          type: 'string',
+          description: 'Filtro de categoria opcional.',
+        },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'extract_frames',
+    description: 'Extrai frames JPEG distribuídos ao longo de um vídeo da biblioteca para inspeção visual.',
+    parameters: {
+      type: 'object',
+      properties: {
+        file_id: {
+          type: 'string',
+          description: 'ID ou @handle do vídeo na biblioteca.',
+        },
+        count: {
+          type: 'number',
+          description: 'Quantidade de frames (1 a 12, padrão 4).',
+        },
+      },
+      required: ['file_id'],
+    },
+  },
+  {
+    name: 'save_timeline',
+    description: 'Salva uma versão versionada da timeline/EDL (cortes, legendas, overlays e áudio).',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: {
+          type: 'string',
+          description: 'Nome da timeline/projeto.',
+        },
+        tracks: {
+          type: 'object',
+          description: 'Estrutura JSON de faixas, cortes e overlays da timeline.',
+        },
+      },
+      required: ['title', 'tracks'],
+    },
+  },
+  {
+    name: 'generate_tts',
+    description: 'Gera áudio de narração TTS real (OpenAI TTS, edge-tts ou espeak-ng) e registra em Vozes.',
+    parameters: {
+      type: 'object',
+      properties: {
+        text: {
+          type: 'string',
+          description: 'Texto da narração.',
+        },
+        voice: {
+          type: 'string',
+          description: 'Nome da voz opcional (ex.: alloy, pt-BR-AntonioNeural, pt-br).',
+        },
+      },
+      required: ['text'],
+    },
+  },
 ];
 
-export interface ProposedPlanItem {
+export interface ProposedPlanItem extends ClipMotionOptions {
   title: string;
   start?: string;
   end?: string;
@@ -466,26 +578,81 @@ export async function executeRigTool(
         };
       }
 
+      const validOverlayTypes = new Set([
+        'hook_banner',
+        'lower_third',
+        'callout_badge',
+        'chapter_card',
+      ]);
+
       const items: ProposedPlanItem[] = rawList
         .filter((entry) => entry && typeof entry === 'object')
-        .map((entry: any, idx) => ({
-          title:
-            typeof entry.title === 'string' && entry.title.trim()
-              ? entry.title.trim()
-              : `Corte #${idx + 1}`,
-          ...(typeof entry.start === 'string' ? { start: entry.start } : {}),
-          ...(typeof entry.end === 'string' ? { end: entry.end } : {}),
-          ...(typeof entry.format === 'string' ? { format: entry.format } : {}),
-          ...(typeof entry.notes === 'string' ? { notes: entry.notes } : {}),
-          ...(typeof entry.input_path === 'string' ? { input_path: entry.input_path } : {}),
-          ...(typeof entry.library_item_id === 'string'
-            ? { library_item_id: entry.library_item_id }
-            : {}),
-          ...(typeof entry.handle === 'string' ? { handle: entry.handle } : {}),
-          ...(typeof entry.transcript_id === 'string'
-            ? { transcript_id: entry.transcript_id }
-            : {}),
-        }));
+        .map((entry: any, idx) => {
+          const overlays: MotionGraphicOverlay[] | undefined = Array.isArray(entry.overlays)
+            ? entry.overlays
+                .filter((ov: any) => ov && typeof ov === 'object' && typeof ov.text === 'string')
+                .map((ov: any) => ({
+                  type: validOverlayTypes.has(ov.type) ? ov.type : 'callout_badge',
+                  text: ov.text.trim(),
+                  ...(typeof ov.subtitle === 'string' && ov.subtitle.trim()
+                    ? { subtitle: ov.subtitle.trim() }
+                    : {}),
+                  startSec: Number.isFinite(Number(ov.startSec)) ? Math.max(0, Number(ov.startSec)) : 0,
+                  endSec: Number.isFinite(Number(ov.endSec)) ? Math.max(0.5, Number(ov.endSec)) : 3,
+                  ...(typeof ov.accentHex === 'string' && ov.accentHex.trim()
+                    ? { accentHex: ov.accentHex.trim() }
+                    : {}),
+                }))
+                .filter((ov: MotionGraphicOverlay) => ov.text.length > 0)
+            : undefined;
+
+          return {
+            title:
+              typeof entry.title === 'string' && entry.title.trim()
+                ? entry.title.trim()
+                : `Corte #${idx + 1}`,
+            ...(typeof entry.start === 'string' ? { start: entry.start } : {}),
+            ...(typeof entry.end === 'string' ? { end: entry.end } : {}),
+            ...(typeof entry.format === 'string' ? { format: entry.format } : {}),
+            ...(typeof entry.notes === 'string' ? { notes: entry.notes } : {}),
+            ...(typeof entry.input_path === 'string' ? { input_path: entry.input_path } : {}),
+            ...(typeof entry.library_item_id === 'string'
+              ? { library_item_id: entry.library_item_id }
+              : {}),
+            ...(typeof entry.handle === 'string' ? { handle: entry.handle } : {}),
+            ...(typeof entry.transcript_id === 'string'
+              ? { transcript_id: entry.transcript_id }
+              : {}),
+            ...(typeof entry.removeSilences === 'boolean'
+              ? { removeSilences: entry.removeSilences }
+              : {}),
+            ...(typeof entry.normalizeAudio === 'boolean'
+              ? { normalizeAudio: entry.normalizeAudio }
+              : {}),
+            ...(typeof entry.progressBar === 'boolean' ? { progressBar: entry.progressBar } : {}),
+            ...(typeof entry.dynamicCaptions === 'boolean'
+              ? { dynamicCaptions: entry.dynamicCaptions }
+              : {}),
+            ...(entry.captionStyle === 'editorial' ||
+            entry.captionStyle === 'pop_yellow' ||
+            entry.captionStyle === 'clean'
+              ? { captionStyle: entry.captionStyle }
+              : {}),
+            ...(typeof entry.accentHex === 'string' && entry.accentHex.trim()
+              ? { accentHex: entry.accentHex.trim() }
+              : {}),
+            ...(overlays && overlays.length > 0 ? { overlays } : {}),
+            ...(typeof entry.bgMusicPath === 'string' && entry.bgMusicPath.trim()
+              ? { bgMusicPath: entry.bgMusicPath.trim() }
+              : {}),
+            ...(typeof entry.bgMusicVolume === 'number'
+              ? { bgMusicVolume: entry.bgMusicVolume }
+              : {}),
+            ...(typeof entry.voiceoverPath === 'string' && entry.voiceoverPath.trim()
+              ? { voiceoverPath: entry.voiceoverPath.trim() }
+              : {}),
+          };
+        });
 
       const plan: ProposedPlan = {
         summary:
@@ -540,6 +707,234 @@ export async function executeRigTool(
       ctx.events.emit('queue:updated', { action: 'created', id });
       ctx.onJobEnqueued?.();
       return { ok: true, job_id: id, title, status: 'queued' };
+    }
+
+    case 'remember_memory': {
+      const validCategories = new Set<MemoryCategory>([
+        'style',
+        'brand',
+        'audience',
+        'preference',
+        'fact',
+        'feedback',
+      ]);
+      const validScopes = new Set<MemoryScope>(['editor', 'creator', 'global']);
+      const rawCategory = String(args.category ?? 'preference').trim() as MemoryCategory;
+      const category: MemoryCategory = validCategories.has(rawCategory)
+        ? rawCategory
+        : 'preference';
+      const rawEngine = typeof args.engine === 'string' ? args.engine.trim() : ctx.engine;
+      const engine: MemoryScope = validScopes.has(rawEngine as MemoryScope)
+        ? (rawEngine as MemoryScope)
+        : ctx.engine;
+      const key = typeof args.key === 'string' ? args.key.trim().slice(0, 120) : '';
+      const content = typeof args.content === 'string' ? args.content.trim().slice(0, 2000) : '';
+      const pinned = args.pinned === true;
+
+      if (!key || !content) {
+        return { ok: false, error: 'Informe "key" e "content" para salvar a memória.' };
+      }
+
+      const now = new Date().toISOString();
+      const existing = ctx.db
+        .prepare(`SELECT id, pinned FROM memories WHERE engine = ? AND key = ?`)
+        .get(engine, key) as { id: string; pinned: number } | undefined;
+
+      let id: string;
+      if (existing) {
+        id = existing.id;
+        ctx.db
+          .prepare(
+            `UPDATE memories SET category = ?, content = ?, source = 'agent', pinned = ?, updated_at = ? WHERE id = ?`
+          )
+          .run(category, content, args.pinned !== undefined ? (pinned ? 1 : 0) : existing.pinned, now, id);
+      } else {
+        id = crypto.randomUUID();
+        ctx.db
+          .prepare(
+            `INSERT INTO memories (id, engine, category, key, content, source, pinned, created_at, updated_at, last_used_at)
+             VALUES (?, ?, ?, ?, ?, 'agent', ?, ?, ?, NULL)`
+          )
+          .run(id, engine, category, key, content, pinned ? 1 : 0, now, now);
+      }
+
+      ctx.events.emit('memories:updated', { action: existing ? 'updated' : 'created', id });
+      return { ok: true, id, engine, category, key, content, pinned };
+    }
+
+    case 'recall_memory': {
+      const conditions = [`engine IN (?, 'global')`];
+      const params: unknown[] = [ctx.engine];
+
+      if (typeof args.category === 'string' && args.category.trim()) {
+        conditions.push('category = ?');
+        params.push(args.category.trim());
+      }
+      if (typeof args.query === 'string' && args.query.trim()) {
+        const like = `%${args.query.trim().toLowerCase()}%`;
+        conditions.push('(LOWER(key) LIKE ? OR LOWER(content) LIKE ?)');
+        params.push(like, like);
+      }
+
+      const rows = ctx.db
+        .prepare(
+          `SELECT * FROM memories WHERE ${conditions.join(' AND ')}
+           ORDER BY pinned DESC, updated_at DESC LIMIT 20`
+        )
+        .all(...params) as Array<{
+          id: string;
+          engine: string;
+          category: string;
+          key: string;
+          content: string;
+          pinned: number;
+          updated_at: string;
+        }>;
+
+      if (rows.length > 0) {
+        const now = new Date().toISOString();
+        const touch = ctx.db.prepare(`UPDATE memories SET last_used_at = ? WHERE id = ?`);
+        for (const r of rows) {
+          touch.run(now, r.id);
+        }
+      }
+
+      return {
+        ok: true,
+        count: rows.length,
+        memories: rows.map((r) => ({
+          id: r.id,
+          engine: r.engine,
+          category: r.category,
+          key: r.key,
+          content: r.content,
+          pinned: r.pinned === 1,
+        })),
+      };
+    }
+
+    case 'extract_frames': {
+      const fileId = typeof args.file_id === 'string' ? args.file_id : undefined;
+      const count = typeof args.count === 'number' && Number.isFinite(args.count) ? args.count : 4;
+      const item =
+        resolveLibraryItem(ctx.db, ctx.engine, fileId) ??
+        resolveLatestVideo(ctx.db, ctx.engine);
+      if (!item || !item.file_path) {
+        return { ok: false, error: 'Vídeo não encontrado na biblioteca deste motor.' };
+      }
+      const fullPath = resolveSafeStoragePath(ctx.storageDir, item.file_path);
+      if (!fullPath || !fs.existsSync(fullPath)) {
+        return { ok: false, error: 'Arquivo físico do vídeo ausente.' };
+      }
+      const shortId = item.id.slice(0, 8);
+      const outDir = path.join(ctx.storageDir, 'assets', `frames-${shortId}`);
+      try {
+        const framePaths = await extractFrames(fullPath, outDir, count);
+        const urls = framePaths.map(
+          (fp) => `/storage/assets/frames-${shortId}/${path.basename(fp)}`
+        );
+        return {
+          ok: true,
+          library_item_id: item.id,
+          count: urls.length,
+          frame_urls: urls,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Falha ao extrair frames.',
+        };
+      }
+    }
+
+    case 'save_timeline': {
+      const title =
+        typeof args.title === 'string' && args.title.trim()
+          ? args.title.trim().slice(0, 200)
+          : 'Timeline sem título';
+      const tracks =
+        args.tracks && typeof args.tracks === 'object' && !Array.isArray(args.tracks)
+          ? (args.tracks as Record<string, unknown>)
+          : { tracks: [] };
+
+      const maxRow = ctx.db
+        .prepare(`SELECT MAX(version) AS maxVer FROM timelines WHERE conversation_id = ?`)
+        .get(ctx.conversationId) as { maxVer: number | null } | undefined;
+      const version = (maxRow?.maxVer ?? 0) + 1;
+      const id = crypto.randomUUID();
+      const now = new Date().toISOString();
+
+      ctx.db
+        .prepare(
+          `INSERT INTO timelines (id, conversation_id, engine, title, version, data_json, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(id, ctx.conversationId, ctx.engine, title, version, JSON.stringify(tracks), now, now);
+
+      ctx.events.emit('timeline:updated', { action: 'created', id, version });
+      return { ok: true, id, title, version };
+    }
+
+    case 'generate_tts': {
+      const text = typeof args.text === 'string' ? args.text.trim() : '';
+      if (!text) {
+        return { ok: false, error: 'Informe o parâmetro "text" para gerar narração TTS.' };
+      }
+      const voice = typeof args.voice === 'string' && args.voice.trim() ? args.voice.trim() : undefined;
+      const shortId = crypto.randomUUID().slice(0, 8);
+      const settings = readRawSettings(ctx.db);
+      const ext = settings.byoa_providers.openai.apiKey?.trim() ? 'mp3' : 'wav';
+      const filename = `tts-${Date.now()}-${shortId}.${ext}`;
+      const relPath = path.posix.join('assets', filename);
+      const fullPath = path.join(ctx.storageDir, relPath);
+
+      try {
+        const tts = await generateTtsAudio({
+          db: ctx.db,
+          text,
+          outputPath: fullPath,
+          voice,
+          signal: ctx.signal,
+        });
+
+        const libId = crypto.randomUUID();
+        const handle = `voz_${shortId}`;
+        const now = new Date().toISOString();
+        ctx.db
+          .prepare(
+            `INSERT INTO library_items (id, engine, category, name, handle, file_path, metadata_json, created_at)
+             VALUES (?, 'creator', 'voices', ?, ?, ?, ?, ?)`
+          )
+          .run(
+            libId,
+            `TTS: ${text.slice(0, 36)}`,
+            handle,
+            relPath,
+            JSON.stringify({
+              mimeType: ext === 'mp3' ? 'audio/mpeg' : 'audio/wav',
+              backend: tts.backend,
+              voice: voice ?? 'default',
+              durationSec: tts.durationSec,
+              sizeBytes: tts.sizeBytes,
+            }),
+            now
+          );
+        ctx.events.emit('library:updated', { action: 'tts_created', id: libId });
+        return {
+          ok: true,
+          library_item_id: libId,
+          handle: `@${handle}`,
+          backend: tts.backend,
+          file_path: relPath,
+          file_url: `/storage/${relPath}`,
+          duration_sec: tts.durationSec,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Falha ao gerar narração TTS.',
+        };
+      }
     }
 
     default:

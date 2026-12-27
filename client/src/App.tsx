@@ -105,6 +105,8 @@ export function App() {
       onConversationUpdated: bump,
       onLibraryUpdated: bump,
       onPreferencesUpdated: bump,
+      onMemoriesUpdated: bump,
+      onTimelineUpdated: bump,
       onQueueUpdated: bump,
       onAgentStream: (payload) => {
         setAgentStream(payload);

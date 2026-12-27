@@ -6,6 +6,8 @@ import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { MAX_UPLOAD_BYTES, resolveSafeStoragePath } from '../config.js';
+import { seedStarterSkills } from '../db/index.js';
+import { generateThumbnail } from '../media/ffmpeg.js';
 import {
   CATEGORY_STORAGE_SUBDIR,
   ENGINE_IDS,
@@ -262,7 +264,7 @@ export function createLibraryRouter(deps: RouteDeps): Router {
     }
   });
 
-  router.post('/upload', upload.single('file'), (req, res, next) => {
+  router.post('/upload', upload.single('file'), async (req, res, next) => {
     const tmpFilePath = req.file?.path;
     try {
       if (!req.file || !tmpFilePath) {
@@ -326,11 +328,25 @@ export function createLibraryRouter(deps: RouteDeps): Router {
       fs.mkdirSync(finalDir, { recursive: true });
       fs.renameSync(tmpFilePath, finalPath);
 
+      const ext = path.extname(safeName).toLowerCase();
+      const mimeType = req.file.mimetype || 'application/octet-stream';
+      const isVideo =
+        ['.mp4', '.mov', '.mkv', '.webm', '.avi'].includes(ext) ||
+        mimeType.startsWith('video/');
+      let thumbnailUrl: string | undefined;
+      if (isVideo) {
+        const thumbRel = path.posix.join('assets', `thumb-${shortId}.jpg`);
+        const thumbFull = path.join(deps.storageDir, thumbRel);
+        const ok = await generateThumbnail(finalPath, thumbFull);
+        if (ok) thumbnailUrl = `/storage/${thumbRel}`;
+      }
+
       const metadata: Record<string, unknown> = {
         ...extraMetadata,
         originalName,
-        mimeType: req.file.mimetype || 'application/octet-stream',
+        mimeType,
         sizeBytes: req.file.size,
+        ...(thumbnailUrl ? { thumbnailUrl } : {}),
       };
 
       const now = new Date().toISOString();
@@ -347,6 +363,16 @@ export function createLibraryRouter(deps: RouteDeps): Router {
       res.status(201).json(item);
     } catch (err) {
       safeUnlink(tmpFilePath);
+      next(err);
+    }
+  });
+
+  router.post('/seed-skills', (_req, res, next) => {
+    try {
+      const inserted = seedStarterSkills(deps.db);
+      deps.events.emit('library:updated', { action: 'seeded_skills', inserted });
+      res.json({ ok: true, inserted });
+    } catch (err) {
       next(err);
     }
   });

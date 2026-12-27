@@ -77,6 +77,17 @@ const patchSettingsSchema = z.object({
         })
         .optional(),
       webhookUrl: z.string().max(500).optional(),
+      mcpServers: z
+        .array(
+          z.object({
+            id: z.string().min(1).max(80),
+            name: z.string().trim().min(1).max(120),
+            url: z.string().trim().min(1).max(500),
+            enabled: z.boolean(),
+            headers: z.record(z.string()).optional(),
+          })
+        )
+        .optional(),
     })
     .optional(),
 });
@@ -164,6 +175,10 @@ export function createSettingsRouter(deps: RouteDeps): Router {
             parsed.connectors?.webhookUrl !== undefined
               ? parsed.connectors.webhookUrl
               : current.connectors.webhookUrl,
+          mcpServers:
+            parsed.connectors?.mcpServers !== undefined
+              ? parsed.connectors.mcpServers
+              : current.connectors.mcpServers,
         },
       };
 
@@ -182,6 +197,9 @@ export function createSettingsRouter(deps: RouteDeps): Router {
 
       if (parsed.telegram !== undefined) {
         void deps.telegram?.syncFromSettings();
+      }
+      if (parsed.connectors?.watchFolder !== undefined) {
+        deps.watchFolder?.syncFromSettings();
       }
 
       const publicSettings = toPublicSettings(nextSettings);

@@ -3,18 +3,47 @@ import {
   DEFAULT_SETTINGS,
   SCHEMA_SQL,
   SCHEMA_VERSION,
+  STARTER_SKILLS,
   STARTER_WORKFLOWS,
 } from './schema.js';
 
 export interface CreateDatabaseOptions {
   seedWorkflows?: boolean;
+  seedSkills?: boolean;
+}
+
+export function seedStarterSkills(db: Database.Database): number {
+  const now = new Date().toISOString();
+  const insertSkill = db.prepare(`
+    INSERT OR IGNORE INTO library_items (
+      id, engine, category, name, handle, file_path, metadata_json, created_at
+    ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
+  `);
+
+  let inserted = 0;
+  const tx = db.transaction(() => {
+    for (const skill of STARTER_SKILLS) {
+      const info = insertSkill.run(
+        skill.id,
+        skill.engine,
+        skill.category,
+        skill.name,
+        skill.handle,
+        JSON.stringify(skill.metadata),
+        now
+      );
+      inserted += info.changes;
+    }
+  });
+  tx();
+  return inserted;
 }
 
 export function createDatabase(
   dbPath: string,
   options: CreateDatabaseOptions = {}
 ): Database.Database {
-  const { seedWorkflows = true } = options;
+  const { seedWorkflows = true, seedSkills = false } = options;
   const db = new Database(dbPath);
 
   db.pragma('journal_mode = WAL');
@@ -64,6 +93,17 @@ export function createDatabase(
 
       db.prepare(
         `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('seed_v1_applied', 'true', ?)`
+      ).run(now);
+    }
+
+    const skillsSeededRow = db
+      .prepare(`SELECT value FROM settings WHERE key = 'seed_skills_v1_applied'`)
+      .get() as { value: string } | undefined;
+
+    if (seedSkills && !skillsSeededRow) {
+      seedStarterSkills(db);
+      db.prepare(
+        `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('seed_skills_v1_applied', 'true', ?)`
       ).run(now);
     }
   });

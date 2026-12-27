@@ -34,6 +34,14 @@ export interface FfmpegRenderOptions {
   durationSec?: number;
   aspectRatio?: '9:16' | '16:9' | '1:1';
   subtitlePath?: string | null;
+  motionAssPath?: string | null;
+  removeSilences?: boolean;
+  normalizeAudio?: boolean;
+  progressBar?: boolean;
+  accentHex?: string;
+  bgMusicPath?: string | null;
+  bgMusicVolume?: number;
+  voiceoverPath?: string | null;
   syntheticCard?: boolean;
   signal?: AbortSignal;
 }
@@ -43,6 +51,9 @@ export interface FfmpegRenderResult {
   durationSec: number;
   sizeBytes: number;
   usedSubtitles: boolean;
+  usedMotionGraphics: boolean;
+  removedSilenceCount: number;
+  encoder: string;
   warning?: string;
 }
 
@@ -101,26 +112,67 @@ export function writeSrtFile(
   fs.writeFileSync(srtPath, blocks.join('\n'), 'utf-8');
 }
 
-function escapeSubtitlesFilterPath(filePath: string): string {
+function escapeFilterPath(filePath: string): string {
   return filePath
     .replace(/\\/g, '/')
     .replace(/:/g, '\\:')
     .replace(/'/g, "\\'");
 }
 
-let cachedSubtitlesSupport: boolean | null = null;
-
-export async function hasSubtitlesFilter(): Promise<boolean> {
-  if (cachedSubtitlesSupport !== null) return cachedSubtitlesSupport;
+let cachedFiltersText: string | null = null;
+async function getFiltersText(): Promise<string> {
+  if (cachedFiltersText !== null) return cachedFiltersText;
   try {
     const { stdout } = await execFileAsync('ffmpeg', ['-hide_banner', '-filters'], {
       timeout: 3000,
     });
-    cachedSubtitlesSupport = /\ssubtitles\s/.test(stdout);
+    cachedFiltersText = stdout;
   } catch {
-    cachedSubtitlesSupport = false;
+    cachedFiltersText = '';
   }
-  return cachedSubtitlesSupport;
+  return cachedFiltersText;
+}
+
+export async function hasSubtitlesFilter(): Promise<boolean> {
+  return /\ssubtitles\s/.test(await getFiltersText());
+}
+
+export async function hasAssFilter(): Promise<boolean> {
+  return /\sass\s/.test(await getFiltersText());
+}
+
+let cachedEncoder: string | null = null;
+export async function detectPreferredVideoEncoder(): Promise<string> {
+  if (cachedEncoder) return cachedEncoder;
+  const candidates = ['h264_nvenc', 'h264_qsv', 'h264_vaapi', 'h264_videotoolbox'];
+  for (const encoder of candidates) {
+    try {
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'color=c=black:s=256x256:d=0.1:r=10',
+          '-c:v',
+          encoder,
+          '-f',
+          'null',
+          '-',
+        ],
+        { timeout: 3000 }
+      );
+      cachedEncoder = encoder;
+      return encoder;
+    } catch {
+      // Try next candidate
+    }
+  }
+  cachedEncoder = 'libx264';
+  return 'libx264';
 }
 
 export async function isFfmpegAvailable(): Promise<boolean> {
@@ -172,6 +224,88 @@ export async function probeMedia(filePath: string): Promise<MediaProbeInfo> {
     hasAudio: Boolean(audioStream),
     codec: videoStream?.codec_name ?? audioStream?.codec_name ?? null,
   };
+}
+
+export async function generateThumbnail(
+  inputPath: string,
+  outputJpgPath: string
+): Promise<boolean> {
+  try {
+    fs.mkdirSync(path.dirname(outputJpgPath), { recursive: true });
+    const probe = await probeMedia(inputPath).catch(() => null);
+    if (!probe?.hasVideo) return false;
+    const ss = probe.durationSec > 1 ? 0.5 : 0;
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-ss',
+        String(ss),
+        '-i',
+        inputPath,
+        '-vframes',
+        '1',
+        '-vf',
+        'scale=480:-2',
+        '-q:v',
+        '4',
+        outputJpgPath,
+      ],
+      { timeout: 15_000 }
+    );
+    return fs.existsSync(outputJpgPath);
+  } catch {
+    return false;
+  }
+}
+
+export async function extractFrames(
+  inputPath: string,
+  outputDir: string,
+  count = 4
+): Promise<string[]> {
+  fs.mkdirSync(outputDir, { recursive: true });
+  const probe = await probeMedia(inputPath);
+  if (!probe.hasVideo || probe.durationSec <= 0) {
+    return [];
+  }
+  const safeCount = Math.max(1, Math.min(Math.trunc(count), 12));
+  const outputPaths: string[] = [];
+
+  for (let i = 0; i < safeCount; i += 1) {
+    const t = Number(
+      (((i + 0.5) / safeCount) * Math.max(0.2, probe.durationSec)).toFixed(2)
+    );
+    const framePath = path.join(outputDir, `frame_${String(i + 1).padStart(2, '0')}.jpg`);
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-ss',
+        String(t),
+        '-i',
+        inputPath,
+        '-vframes',
+        '1',
+        '-vf',
+        'scale=640:-2',
+        '-q:v',
+        '4',
+        framePath,
+      ],
+      { timeout: 15_000 }
+    );
+    if (fs.existsSync(framePath)) {
+      outputPaths.push(framePath);
+    }
+  }
+  return outputPaths;
 }
 
 function runFfmpegProcess(
@@ -247,7 +381,7 @@ function runFfmpegProcess(
       }
 
       if (code !== 0) {
-        const tail = stderrAcc.trim().split('\n').slice(-6).join('\n');
+        const tail = stderrAcc.trim().split('\n').slice(-8).join('\n');
         reject(new Error(`FFmpeg falhou (código ${code}): ${tail || 'erro desconhecido'}`));
         return;
       }
@@ -290,7 +424,7 @@ export async function detectSilences(
   durationSec: number;
 }> {
   const noiseDb = options.noiseDb ?? -32;
-  const minDurationSec = options.minDurationSec ?? 0.5;
+  const minDurationSec = options.minDurationSec ?? 0.45;
   const probe = await probeMedia(inputPath);
   const durationSec = probe.durationSec;
 
@@ -353,7 +487,7 @@ export async function detectSilences(
   const speechSegments: SpeechRange[] = [];
   let cursor = 0;
   for (const silence of silences) {
-    if (silence.startSec - cursor >= 0.3) {
+    if (silence.startSec - cursor >= 0.25) {
       speechSegments.push({
         startSec: Number(cursor.toFixed(3)),
         endSec: Number(silence.startSec.toFixed(3)),
@@ -362,7 +496,7 @@ export async function detectSilences(
     }
     cursor = Math.max(cursor, silence.endSec);
   }
-  if (durationSec - cursor >= 0.3) {
+  if (durationSec - cursor >= 0.25) {
     speechSegments.push({
       startSec: Number(cursor.toFixed(3)),
       endSec: Number(durationSec.toFixed(3)),
@@ -399,6 +533,12 @@ function getAspectDimensions(ratio: '9:16' | '16:9' | '1:1'): {
   };
 }
 
+function toFfmpegHexColor(hex?: string): string {
+  const clean = (hex || '#E85D2A').replace(/^#/, '').trim();
+  const norm = clean.length === 6 ? clean : 'E85D2A';
+  return `0x${norm}@0.95`;
+}
+
 export async function renderClip(
   options: FfmpegRenderOptions,
   onProgress?: (pct: number) => void
@@ -406,16 +546,28 @@ export async function renderClip(
   fs.mkdirSync(path.dirname(options.outputPath), { recursive: true });
   const ratio = options.aspectRatio ?? '9:16';
   const dim = getAspectDimensions(ratio);
+  const encoder = await detectPreferredVideoEncoder();
 
-  const filters: string[] = [];
   let usedSubtitles = false;
+  let usedMotionGraphics = false;
+  let removedSilenceCount = 0;
   let warning: string | undefined;
+  let hasAudioStream = true;
+  let targetDurationSec = options.durationSec ?? 4;
+  let speechSegments: SpeechRange[] = [];
 
   const args: string[] = ['-y', '-hide_banner'];
-  let targetDurationSec = options.durationSec ?? 4;
+  const complexParts: string[] = [];
+  let nextInputIdx = 0;
+  let videoLabel = '';
+  let audioLabel = '';
 
   if (options.inputPath) {
     const probe = await probeMedia(options.inputPath);
+    if (!probe.hasVideo) {
+      throw new Error('O arquivo de entrada não contém faixa de vídeo.');
+    }
+    hasAudioStream = probe.hasAudio;
     const totalDur = probe.durationSec > 0 ? probe.durationSec : 10;
     const rawStart = options.startSec ?? 0;
     const safeStart = Math.max(0, Math.min(rawStart, Math.max(0, totalDur - 0.5)));
@@ -428,68 +580,188 @@ export async function renderClip(
     const safeEnd = Math.max(safeStart + 0.5, Math.min(rawEnd, totalDur));
     targetDurationSec = Math.max(0.5, safeEnd - safeStart);
 
-    args.push('-ss', safeStart.toFixed(3), '-i', options.inputPath, '-t', targetDurationSec.toFixed(3));
-    if (probe.hasVideo) {
-      filters.push(dim.vf);
+    // Real silence detection (jump cuts)
+    if (options.removeSilences && probe.hasAudio) {
+      try {
+        const detected = await detectSilences(options.inputPath, {
+          noiseDb: -32,
+          minDurationSec: 0.45,
+          signal: options.signal,
+        });
+        const clipped = detected.speechSegments
+          .map((s) => ({
+            startSec: Math.max(0, Math.max(s.startSec, safeStart) - safeStart),
+            endSec: Math.min(targetDurationSec, Math.min(s.endSec, safeEnd) - safeStart),
+          }))
+          .filter((s) => s.endSec - s.startSec >= 0.25)
+          .slice(0, 30);
+
+        if (clipped.length > 0 && detected.silences.length > 0) {
+          const totalSpeech = clipped.reduce((acc, s) => acc + (s.endSec - s.startSec), 0);
+          if (totalSpeech >= 0.5 && totalSpeech < targetDurationSec - 0.15) {
+            speechSegments = clipped.map((s) => ({
+              startSec: Number(s.startSec.toFixed(3)),
+              endSec: Number(s.endSec.toFixed(3)),
+              durationSec: Number((s.endSec - s.startSec).toFixed(3)),
+            }));
+            removedSilenceCount = detected.silences.length;
+            targetDurationSec = Number(totalSpeech.toFixed(3));
+          }
+        }
+      } catch {
+        // Proceed without jump cuts if silence detection fails
+      }
+    }
+
+    const inputIdx = nextInputIdx++;
+    args.push(
+      '-ss',
+      safeStart.toFixed(3),
+      '-t',
+      Math.max(0.5, safeEnd - safeStart).toFixed(3),
+      '-i',
+      options.inputPath
+    );
+
+    if (speechSegments.length > 0 && hasAudioStream) {
+      const concatInputs: string[] = [];
+      for (const [idx, seg] of speechSegments.entries()) {
+        complexParts.push(
+          `[${inputIdx}:v]trim=start=${seg.startSec}:end=${seg.endSec},setpts=PTS-STARTPTS[v${idx}]`
+        );
+        complexParts.push(
+          `[${inputIdx}:a]atrim=start=${seg.startSec}:end=${seg.endSec},asetpts=PTS-STARTPTS[a${idx}]`
+        );
+        concatInputs.push(`[v${idx}][a${idx}]`);
+      }
+      complexParts.push(
+        `${concatInputs.join('')}concat=n=${speechSegments.length}:v=1:a=1[vcat][acat]`
+      );
+      videoLabel = '[vcat]';
+      audioLabel = '[acat]';
     } else {
-      throw new Error('O arquivo de entrada não contém faixa de vídeo.');
+      videoLabel = `[${inputIdx}:v]`;
+      audioLabel = hasAudioStream ? `[${inputIdx}:a]` : '';
     }
   } else if (options.syntheticCard) {
     const dur = Math.max(1, Math.min(options.durationSec ?? 4, 60));
     targetDurationSec = dur;
-    args.push(
-      '-f',
-      'lavfi',
-      '-i',
-      `color=c=#0D0E10:s=${dim.width}x${dim.height}:r=30:d=${dur}`,
-      '-f',
-      'lavfi',
-      '-i',
-      `anullsrc=r=44100:cl=stereo`,
-      '-t',
-      dur.toFixed(3)
-    );
+    const vidIdx = nextInputIdx++;
+    args.push('-f', 'lavfi', '-i', `color=c=#0D0E10:s=${dim.width}x${dim.height}:r=30:d=${dur}`);
+    const audIdx = nextInputIdx++;
+    args.push('-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo');
+    videoLabel = `[${vidIdx}:v]`;
+    audioLabel = `[${audIdx}:a]`;
+    hasAudioStream = true;
   } else {
     throw new Error('Nenhum vídeo de entrada especificado para renderização.');
   }
 
-  if (options.subtitlePath && fs.existsSync(options.subtitlePath)) {
-    const supported = await hasSubtitlesFilter();
-    if (supported) {
-      const escaped = escapeSubtitlesFilterPath(options.subtitlePath);
-      filters.push(
+  // Video filter chain
+  const vFilters: string[] = [];
+  if (options.inputPath) {
+    vFilters.push(dim.vf);
+  }
+
+  if (options.progressBar) {
+    const safeDur = Math.max(0.5, targetDurationSec).toFixed(2);
+    const barColor = toFfmpegHexColor(options.accentHex);
+    vFilters.push(
+      `drawbox=x=0:y=0:w='iw*min(1,t/${safeDur})':h=10:color=${barColor}:t=fill`
+    );
+  }
+
+  if (options.motionAssPath && fs.existsSync(options.motionAssPath)) {
+    if (await hasAssFilter()) {
+      vFilters.push(`ass='${escapeFilterPath(options.motionAssPath)}'`);
+      usedMotionGraphics = true;
+    } else {
+      warning = 'Filtro ass (libass) ausente no FFmpeg; exportado sem motion graphics.';
+    }
+  } else if (options.subtitlePath && fs.existsSync(options.subtitlePath)) {
+    if (await hasSubtitlesFilter()) {
+      const escaped = escapeFilterPath(options.subtitlePath);
+      vFilters.push(
         `subtitles='${escaped}':force_style='FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,Alignment=2,MarginV=48'`
       );
       usedSubtitles = true;
     } else {
-      warning = 'Filtro subtitles (libass) ausente no FFmpeg; vídeo exportado sem legendas queimadas.';
+      warning = 'Filtro subtitles (libass) ausente no FFmpeg; vídeo exportado sem legendas.';
     }
   }
 
-  if (filters.length > 0) {
-    args.push('-vf', filters.join(','));
+  if (vFilters.length > 0) {
+    complexParts.push(`${videoLabel}${vFilters.join(',')}[vout]`);
+    videoLabel = '[vout]';
   }
 
-  args.push(
-    '-c:v',
-    'libx264',
-    '-preset',
-    'veryfast',
-    '-crf',
-    '23',
-    '-pix_fmt',
-    'yuv420p',
-    '-c:a',
-    'aac',
-    '-b:a',
-    '128k',
-    '-movflags',
-    '+faststart',
-    '-progress',
-    'pipe:1',
-    '-nostats',
-    options.outputPath
-  );
+  // Optional voiceover track
+  let voiceIdx: number | null = null;
+  if (options.voiceoverPath && fs.existsSync(options.voiceoverPath)) {
+    voiceIdx = nextInputIdx++;
+    args.push('-i', options.voiceoverPath);
+  }
+
+  // Optional background music with automatic sidechain ducking
+  let bgIdx: number | null = null;
+  if (options.bgMusicPath && fs.existsSync(options.bgMusicPath)) {
+    bgIdx = nextInputIdx++;
+    args.push('-stream_loop', '-1', '-i', options.bgMusicPath);
+  }
+
+  if (voiceIdx !== null && bgIdx !== null) {
+    const vol = Math.max(0.05, Math.min(0.6, options.bgMusicVolume ?? 0.18));
+    complexParts.push(
+      `[${bgIdx}:a]volume=${vol.toFixed(2)},atrim=0:${targetDurationSec.toFixed(3)}[bg]`,
+      `[${voiceIdx}:a]atrim=0:${targetDurationSec.toFixed(3)},asplit=2[vo_sc][vo_mix]`,
+      `[bg][vo_sc]sidechaincompress=threshold=0.05:ratio=6:attack=50:release=300[bgduck]`,
+      `[vo_mix][bgduck]amix=inputs=2:duration=first:dropout_transition=2[amixed]`
+    );
+    audioLabel = '[amixed]';
+    hasAudioStream = true;
+  } else if (voiceIdx !== null) {
+    complexParts.push(`[${voiceIdx}:a]atrim=0:${targetDurationSec.toFixed(3)}[amixed]`);
+    audioLabel = '[amixed]';
+    hasAudioStream = true;
+  } else if (bgIdx !== null && audioLabel) {
+    const vol = Math.max(0.05, Math.min(0.6, options.bgMusicVolume ?? 0.18));
+    complexParts.push(
+      `[${bgIdx}:a]volume=${vol.toFixed(2)},atrim=0:${targetDurationSec.toFixed(3)}[bg]`,
+      `${audioLabel}asplit=2[sp_sc][sp_mix]`,
+      `[bg][sp_sc]sidechaincompress=threshold=0.05:ratio=6:attack=50:release=300[bgduck]`,
+      `[sp_mix][bgduck]amix=inputs=2:duration=first:dropout_transition=2[amixed]`
+    );
+    audioLabel = '[amixed]';
+  }
+
+  // Optional audio loudness normalization (-14 LUFS)
+  if (audioLabel && options.normalizeAudio) {
+    complexParts.push(`${audioLabel}loudnorm=I=-14:TP=-1.5:LRA=11[anorm]`);
+    audioLabel = '[anorm]';
+  }
+
+  if (complexParts.length > 0) {
+    const toMapSpec = (label: string) =>
+      /^\[\d+:[va]\]$/.test(label) ? label.slice(1, -1) : label;
+    args.push('-filter_complex', complexParts.join(';'));
+    args.push('-map', toMapSpec(videoLabel));
+    if (audioLabel && hasAudioStream) {
+      args.push('-map', toMapSpec(audioLabel));
+    }
+  }
+
+  args.push('-t', targetDurationSec.toFixed(3));
+  args.push('-c:v', encoder);
+  if (encoder === 'libx264') {
+    args.push('-preset', 'veryfast', '-crf', '23');
+  }
+  args.push('-pix_fmt', 'yuv420p');
+
+  if (hasAudioStream) {
+    args.push('-c:a', 'aac', '-b:a', '128k');
+  }
+
+  args.push('-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', options.outputPath);
 
   let lastPct = 5;
   onProgress?.(lastPct);
@@ -500,7 +772,10 @@ export async function renderClip(
       if (line.startsWith('out_time_us=')) {
         const us = Number.parseInt(line.slice('out_time_us='.length), 10);
         if (Number.isFinite(us) && targetDurationSec > 0) {
-          const pct = Math.min(98, Math.max(5, Math.round((us / 1_000_000 / targetDurationSec) * 100)));
+          const pct = Math.min(
+            98,
+            Math.max(5, Math.round((us / 1_000_000 / targetDurationSec) * 100))
+          );
           if (pct >= lastPct + 5 || pct === 98) {
             lastPct = pct;
             onProgress?.(pct);
@@ -511,13 +786,17 @@ export async function renderClip(
   });
 
   const stat = fs.statSync(options.outputPath);
+  const finalProbe = await probeMedia(options.outputPath).catch(() => null);
   onProgress?.(100);
 
   return {
     outputPath: options.outputPath,
-    durationSec: Number(targetDurationSec.toFixed(2)),
+    durationSec: Number((finalProbe?.durationSec ?? targetDurationSec).toFixed(2)),
     sizeBytes: stat.size,
     usedSubtitles,
+    usedMotionGraphics,
+    removedSilenceCount,
+    encoder,
     warning,
   };
 }

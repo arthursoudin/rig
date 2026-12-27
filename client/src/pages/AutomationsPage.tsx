@@ -1,7 +1,20 @@
 import { useEffect, useState } from 'react';
-import { Folder, MessageCircle, Save, UploadCloud, Webhook } from 'lucide-react';
+import {
+  Copy,
+  Folder,
+  MessageCircle,
+  Plug,
+  Plus,
+  Save,
+  Trash2,
+  UploadCloud,
+  Webhook,
+} from 'lucide-react';
 import {
   rigApi,
+  type McpConfigResponse,
+  type McpDiscoverResponse,
+  type McpServerEntry,
   type RigSettings,
   type SettingsPatch,
   type TelegramBotStatus,
@@ -54,11 +67,25 @@ export function AutomationsPage({
     message: string;
   } | null>(null);
 
+  const [mcpConfig, setMcpConfig] = useState<McpConfigResponse | null>(null);
+  const [showAddMcp, setShowAddMcp] = useState(false);
+  const [mcpName, setMcpName] = useState('');
+  const [mcpUrl, setMcpUrl] = useState('');
+  const [discoveringId, setDiscoveringId] = useState<string | null>(null);
+  const [discoveredById, setDiscoveredById] = useState<Record<string, McpDiscoverResponse>>({});
+
   useEffect(() => {
     setTokenInput(settings.telegram.botToken);
     setUsernameInput(settings.telegram.botUsername);
     setWebhookInput(settings.connectors.webhookUrl);
   }, [settings.telegram.botToken, settings.telegram.botUsername, settings.connectors.webhookUrl]);
+
+  useEffect(() => {
+    void rigApi
+      .getMcpConfig()
+      .then((cfg) => setMcpConfig(cfg))
+      .catch(() => {});
+  }, []);
 
   async function refreshBotStatus() {
     try {
@@ -469,58 +496,287 @@ export function AutomationsPage({
             </div>
           </div>
 
-          {/* Webhooks & MCP */}
-          <div className="rounded-[5px] border border-subtle bg-elevated/60 p-4 space-y-2.5 mt-auto">
-            <div className="flex items-center gap-2 text-xs font-semibold text-main">
-              <Webhook size={14} className="text-accent" />
-              <span>Webhooks &amp; Model Context Protocol (MCP)</span>
-            </div>
-            <label className="text-[11px] font-mono-tech text-sec block">
-              URL de Endpoint / MCP Host
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="url"
-                value={webhookInput}
-                onChange={(e) => setWebhookInput(e.target.value)}
-                placeholder="https://api.meuservico.com/v1/rig-webhook"
-                className="rig-input flex-1 min-w-[180px] font-mono-tech"
-              />
-              <button
-                type="button"
-                disabled={testingWebhook}
-                onClick={() => void handleTestWebhook()}
-                className="btn-tactile shrink-0"
-              >
-                {testingWebhook ? 'Testando...' : 'Testar'}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void patchQuiet(
-                    { connectors: { webhookUrl: webhookInput.trim() } },
-                    'Endpoint salvo.'
-                  )
-                }
-                className="btn-accent shrink-0"
-              >
-                <Save size={13} />
-                <span>Salvar</span>
-              </button>
-            </div>
-            {webhookResult && (
-              <div
-                className="font-mono-tech text-[10px]"
-                style={{
-                  color: webhookResult.ok ? 'var(--status-ok)' : 'var(--status-err)',
-                }}
-              >
-                {webhookResult.message}
+          {/* Hub MCP (Servidor Nativo + Clientes Externos) & Webhooks */}
+          <div className="rounded-[5px] border border-subtle bg-elevated/60 p-4 space-y-4 mt-auto">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-main">
+                <Plug size={14} className="text-accent" />
+                <span>Hub MCP (Servidor + Clientes Externos)</span>
               </div>
-            )}
-            <p className="text-[11px] text-mut">
-              Receba alertas reais ao concluir ou falhar renderizações no RIG.
-            </p>
+              <button
+                type="button"
+                onClick={() => setShowAddMcp((prev) => !prev)}
+                className="btn-tactile !py-1 !px-2 font-mono-tech text-[10px]"
+              >
+                <Plus size={12} />
+                <span>Adicionar Servidor</span>
+              </button>
+            </div>
+
+            {/* RIG Native MCP Server */}
+            <div className="rounded-[4px] border border-subtle bg-panel p-3 space-y-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono-tech text-[10px] uppercase text-accent font-semibold">
+                  RIG como Servidor MCP (Nativo)
+                </span>
+                <span className="font-mono-tech text-[10px] text-mut">v2024-11-05</span>
+              </div>
+              <p className="text-[11px] text-sec leading-relaxed">
+                Conecte Claude Code, OpenCode ou Codex ao RIG usando HTTP ou stdio.
+              </p>
+              {mcpConfig && (
+                <div className="space-y-1.5 font-mono-tech text-[10px]">
+                  <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-elevated border border-subtle">
+                    <span className="truncate text-main">{mcpConfig.httpUrl}</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(mcpConfig.httpSnippet).catch(() => {});
+                        onToast('Configuração HTTP MCP copiada.', 'success');
+                      }}
+                      className="text-accent hover:underline flex items-center gap-1 shrink-0 cursor-pointer bg-transparent border-0"
+                    >
+                      <Copy size={11} />
+                      <span>Copiar JSON HTTP</span>
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-elevated border border-subtle">
+                    <span className="truncate text-sec">{mcpConfig.stdioPath}</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(mcpConfig.stdioSnippet).catch(() => {});
+                        onToast('Configuração stdio MCP copiada.', 'success');
+                      }}
+                      className="text-accent hover:underline flex items-center gap-1 shrink-0 cursor-pointer bg-transparent border-0"
+                    >
+                      <Copy size={11} />
+                      <span>Copiar JSON stdio</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* External MCP Servers List */}
+            <div className="space-y-2">
+              <div className="font-mono-tech text-[10px] uppercase text-sec">
+                Servidores MCP Externos Conectados ({(settings.connectors.mcpServers ?? []).length})
+              </div>
+
+              {showAddMcp && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!mcpName.trim() || !mcpUrl.trim()) return;
+                    const entry: McpServerEntry = {
+                      id: `mcp_${Date.now().toString(36)}`,
+                      name: mcpName.trim(),
+                      url: mcpUrl.trim(),
+                      enabled: true,
+                    };
+                    await patchQuiet(
+                      {
+                        connectors: {
+                          mcpServers: [...(settings.connectors.mcpServers ?? []), entry],
+                        },
+                      },
+                      `Servidor MCP "${entry.name}" adicionado.`
+                    );
+                    setMcpName('');
+                    setMcpUrl('');
+                    setShowAddMcp(false);
+                  }}
+                  className="p-2.5 rounded-[4px] border border-subtle bg-panel space-y-2"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={mcpName}
+                      onChange={(e) => setMcpName(e.target.value)}
+                      placeholder="Nome (ex: B-Roll Pexels)"
+                      className="rig-input text-xs"
+                    />
+                    <input
+                      type="url"
+                      required
+                      value={mcpUrl}
+                      onChange={(e) => setMcpUrl(e.target.value)}
+                      placeholder="http://127.0.0.1:5050/mcp"
+                      className="rig-input font-mono-tech text-xs"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddMcp(false)}
+                      className="btn-tactile !py-1 text-xs"
+                    >
+                      Cancelar
+                    </button>
+                    <button type="submit" className="btn-accent !py-1 text-xs">
+                      Salvar Servidor
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {(settings.connectors.mcpServers ?? []).length === 0 ? (
+                <p className="text-[11px] text-mut">
+                  Nenhum servidor externo adicionado. Conecte servidores de B-roll, áudio, música ou automações via HTTP JSON-RPC.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {(settings.connectors.mcpServers ?? []).map((srv) => {
+                    const disc = discoveredById[srv.id];
+                    return (
+                      <div
+                        key={srv.id}
+                        className="rounded-[4px] border border-subtle bg-panel p-2.5 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-main truncate">
+                              {srv.name}
+                            </div>
+                            <div className="font-mono-tech text-[10px] text-sec truncate">
+                              {srv.url}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={discoveringId === srv.id}
+                              onClick={async () => {
+                                setDiscoveringId(srv.id);
+                                try {
+                                  const res = await rigApi.discoverMcpServer({
+                                    serverId: srv.id,
+                                    name: srv.name,
+                                    url: srv.url,
+                                  });
+                                  setDiscoveredById((prev) => ({ ...prev, [srv.id]: res }));
+                                  onToast(res.message, res.ok ? 'success' : 'error');
+                                } catch (err) {
+                                  onToast(
+                                    err instanceof Error ? err.message : 'Erro ao testar MCP.',
+                                    'error'
+                                  );
+                                } finally {
+                                  setDiscoveringId(null);
+                                }
+                              }}
+                              className="btn-tactile !py-1 !px-2 font-mono-tech text-[10px]"
+                            >
+                              {discoveringId === srv.id ? 'Testando...' : 'Testar / Ver Tools'}
+                            </button>
+                            <ToggleSwitch
+                              checked={srv.enabled}
+                              label={`Ativar ${srv.name}`}
+                              onChange={(next) => {
+                                const updated = (settings.connectors.mcpServers ?? []).map((item) =>
+                                  item.id === srv.id ? { ...item, enabled: next } : item
+                                );
+                                void patchQuiet({ connectors: { mcpServers: updated } });
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const updated = (settings.connectors.mcpServers ?? []).filter(
+                                  (item) => item.id !== srv.id
+                                );
+                                void patchQuiet(
+                                  { connectors: { mcpServers: updated } },
+                                  `Servidor "${srv.name}" removido.`
+                                );
+                              }}
+                              className="p-1 text-mut hover:text-[var(--status-err)] cursor-pointer"
+                              aria-label={`Remover ${srv.name}`}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {disc && (
+                          <div className="space-y-1">
+                            <div
+                              className="font-mono-tech text-[10px]"
+                              style={{ color: disc.ok ? 'var(--status-ok)' : 'var(--status-err)' }}
+                            >
+                              {disc.message}
+                            </div>
+                            {disc.tools.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {disc.tools.map((t) => (
+                                  <span
+                                    key={t.name}
+                                    className="font-mono-tech text-[9px] px-1.5 py-0.5 rounded bg-elevated border border-subtle text-main"
+                                    title={t.description}
+                                  >
+                                    {t.name}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Webhook Alert Endpoint */}
+            <div className="pt-3 border-t border-subtle space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-mono-tech text-sec">
+                <Webhook size={12} className="text-accent" />
+                <span>Webhook de Alertas</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="url"
+                  value={webhookInput}
+                  onChange={(e) => setWebhookInput(e.target.value)}
+                  placeholder="https://api.meuservico.com/v1/rig-webhook"
+                  className="rig-input flex-1 min-w-[180px] font-mono-tech"
+                />
+                <button
+                  type="button"
+                  disabled={testingWebhook}
+                  onClick={() => void handleTestWebhook()}
+                  className="btn-tactile shrink-0"
+                >
+                  {testingWebhook ? 'Testando...' : 'Testar'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void patchQuiet(
+                      { connectors: { webhookUrl: webhookInput.trim() } },
+                      'Endpoint salvo.'
+                    )
+                  }
+                  className="btn-accent shrink-0"
+                >
+                  <Save size={13} />
+                  <span>Salvar</span>
+                </button>
+              </div>
+              {webhookResult && (
+                <div
+                  className="font-mono-tech text-[10px]"
+                  style={{
+                    color: webhookResult.ok ? 'var(--status-ok)' : 'var(--status-err)',
+                  }}
+                >
+                  {webhookResult.message}
+                </div>
+              )}
+            </div>
           </div>
         </section>
       </div>

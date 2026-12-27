@@ -306,6 +306,33 @@ export function LibraryModal({
               <Plus size={13} />
               <span>Novo Item / Skill</span>
             </button>
+
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const res = await rigApi.seedStarterSkills();
+                  await refreshCurrent();
+                  onLibraryChanged();
+                  onToast(
+                    res.inserted > 0
+                      ? `${res.inserted} skill(s) pronta(s) restaurada(s).`
+                      : 'Todas as skills prontas já estão instaladas.',
+                    'success'
+                  );
+                } catch (err) {
+                  onToast(
+                    err instanceof Error ? err.message : 'Erro ao restaurar skills.',
+                    'error'
+                  );
+                }
+              }}
+              className="btn-tactile"
+              title="Restaurar pacote de skills e estilos prontos do RIG"
+            >
+              <Sparkles size={13} />
+              <span>Restaurar Skills Prontas</span>
+            </button>
           </div>
 
           {showCreateForm && (

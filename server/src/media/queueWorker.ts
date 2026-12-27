@@ -5,12 +5,22 @@ import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { resolveSafeStoragePath } from '../config.js';
 import type { EventBus } from '../services/events.js';
-import type { EngineId, RenderJob, RenderStatus, ReviewStatus } from '../types.js';
+import type {
+  EngineId,
+  MotionGraphicOverlay,
+  RenderJob,
+  RenderStatus,
+  ReviewStatus,
+  WordCaptionSegment,
+} from '../types.js';
 import {
+  generateThumbnail,
   parseTimecodeToSeconds,
+  probeMedia,
   renderClip,
   writeSrtFile,
 } from './ffmpeg.js';
+import { writeMotionGraphicsAss } from './motionGraphics.js';
 
 interface QueueRow {
   id: string;
@@ -210,8 +220,12 @@ export class RenderQueueWorker {
     return null;
   }
 
-  private resolveSubtitleFile(params: Record<string, unknown>): string | null {
-    let segments: Array<{ startSec: number; endSec: number; text: string }> = [];
+  private extractCaptionSegments(
+    params: Record<string, unknown>,
+    job: QueueRow,
+    clipDurationSec: number
+  ): WordCaptionSegment[] {
+    let segments: WordCaptionSegment[] = [];
 
     if (Array.isArray(params.captions)) {
       segments = params.captions
@@ -220,16 +234,14 @@ export class RenderQueueWorker {
           startSec: Number(c.startSec ?? c.start ?? 0),
           endSec: Number(c.endSec ?? c.end ?? 0),
           text: String(c.text ?? ''),
-        }));
+        }))
+        .filter((s) => s.text.trim().length > 0 && s.endSec > s.startSec);
     } else if (typeof params.transcript_id === 'string' && params.transcript_id.trim()) {
       const row = this.db
         .prepare(`SELECT segments_json FROM transcripts WHERE id = ?`)
         .get(params.transcript_id.trim()) as { segments_json: string } | undefined;
       if (row) {
-        const rawSegs = safeJson<Array<{ startSec: number; endSec: number; text: string }>>(
-          row.segments_json,
-          []
-        );
+        const rawSegs = safeJson<WordCaptionSegment[]>(row.segments_json, []);
         const clipStart = parseTimecodeToSeconds(params.start as string | number | undefined) ?? 0;
         const clipEnd = parseTimecodeToSeconds(params.end as string | number | undefined);
         segments = rawSegs
@@ -241,14 +253,50 @@ export class RenderQueueWorker {
                 ? Math.min(clipEnd - clipStart, s.endSec - clipStart)
                 : s.endSec - clipStart,
             text: s.text,
-          }));
+          }))
+          .filter((s) => s.text.trim().length > 0 && s.endSec > s.startSec);
       }
     }
 
-    if (segments.length === 0) return null;
-    const tmpSrt = path.join(os.tmpdir(), `rig-srt-${crypto.randomUUID()}.srt`);
-    writeSrtFile(segments, tmpSrt);
-    return tmpSrt;
+    if (segments.length === 0 && params.dynamicCaptions === true && job.engine === 'creator') {
+      const rawText = [
+        job.title,
+        typeof params.notes === 'string' ? params.notes : '',
+      ]
+        .filter((t) => t.trim().length > 0)
+        .join(' — ');
+      if (rawText) {
+        segments = [
+          {
+            startSec: 0.2,
+            endSec: Math.max(1.2, clipDurationSec - 0.2),
+            text: rawText.slice(0, 120),
+          },
+        ];
+      }
+    }
+
+    return segments;
+  }
+
+  private resolveOverlays(params: Record<string, unknown>): MotionGraphicOverlay[] {
+    if (!Array.isArray(params.overlays)) return [];
+    const validTypes = new Set(['hook_banner', 'lower_third', 'callout_badge', 'chapter_card']);
+    return params.overlays
+      .filter((entry) => entry && typeof entry === 'object')
+      .map((entry: any) => ({
+        type: validTypes.has(entry.type) ? entry.type : 'callout_badge',
+        text: String(entry.text ?? '').trim(),
+        ...(typeof entry.subtitle === 'string' && entry.subtitle.trim()
+          ? { subtitle: entry.subtitle.trim() }
+          : {}),
+        startSec: Number.isFinite(Number(entry.startSec)) ? Math.max(0, Number(entry.startSec)) : 0,
+        endSec: Number.isFinite(Number(entry.endSec)) ? Math.max(0.5, Number(entry.endSec)) : 3,
+        ...(typeof entry.accentHex === 'string' && entry.accentHex.trim()
+          ? { accentHex: entry.accentHex.trim() }
+          : {}),
+      }))
+      .filter((ov) => ov.text.length > 0);
   }
 
   private async drain(): Promise<void> {
@@ -292,6 +340,7 @@ export class RenderQueueWorker {
     const relativeOutput = path.posix.join('exports', filename);
     const fullOutputPath = path.join(exportsDir, filename);
     let tmpSrtPath: string | null = null;
+    let tmpAssPath: string | null = null;
 
     try {
       const inputFullPath = this.resolveInputFullPath(job, params);
@@ -301,12 +350,68 @@ export class RenderQueueWorker {
         );
       }
 
-      tmpSrtPath = this.resolveSubtitleFile(params);
       const startSec = parseTimecodeToSeconds(params.start as string | number | undefined);
       const endSec = parseTimecodeToSeconds(params.end as string | number | undefined);
       const durationSec =
         typeof params.durationSec === 'number' ? params.durationSec : undefined;
       const aspectRatio = parseAspectRatio(params.format);
+
+      let expectedDuration = durationSec ?? 4;
+      if (startSec !== undefined && endSec !== undefined && endSec > startSec) {
+        expectedDuration = endSec - startSec;
+      } else if (inputFullPath) {
+        const probe = await probeMedia(inputFullPath).catch(() => null);
+        if (probe && probe.durationSec > 0) {
+          expectedDuration = Math.max(0.5, probe.durationSec - (startSec ?? 0));
+        }
+      }
+
+      const overlays = this.resolveOverlays(params);
+      const dynamicCaptions = params.dynamicCaptions === true;
+      const captionStyle: 'editorial' | 'pop_yellow' | 'clean' =
+        params.captionStyle === 'pop_yellow' || params.captionStyle === 'clean'
+          ? params.captionStyle
+          : 'editorial';
+      const accentHex =
+        typeof params.accentHex === 'string' && params.accentHex.trim()
+          ? params.accentHex.trim()
+          : '#E85D2A';
+      const captions = this.extractCaptionSegments(params, job, expectedDuration);
+
+      const width = aspectRatio === '16:9' ? 1920 : 1080;
+      const height = aspectRatio === '9:16' ? 1920 : 1080;
+
+      if (overlays.length > 0 || (dynamicCaptions && captions.length > 0)) {
+        tmpAssPath = path.join(os.tmpdir(), `rig-mg-${crypto.randomUUID()}.ass`);
+        writeMotionGraphicsAss(
+          {
+            width,
+            height,
+            durationSec: expectedDuration,
+            accentHex,
+            captionStyle,
+            overlays,
+            captions: dynamicCaptions ? captions : [],
+          },
+          tmpAssPath
+        );
+      } else if (captions.length > 0) {
+        tmpSrtPath = path.join(os.tmpdir(), `rig-srt-${crypto.randomUUID()}.srt`);
+        writeSrtFile(captions, tmpSrtPath);
+      }
+
+      const bgMusicPath =
+        typeof params.bgMusicPath === 'string' && params.bgMusicPath.trim()
+          ? resolveSafeStoragePath(this.storageDir, params.bgMusicPath.trim())
+          : null;
+      const voiceoverPath =
+        typeof params.voiceoverPath === 'string' && params.voiceoverPath.trim()
+          ? resolveSafeStoragePath(this.storageDir, params.voiceoverPath.trim())
+          : null;
+      const bgMusicVolume =
+        typeof params.bgMusicVolume === 'number' && Number.isFinite(params.bgMusicVolume)
+          ? params.bgMusicVolume
+          : undefined;
 
       const renderResult = await renderClip(
         {
@@ -317,6 +422,14 @@ export class RenderQueueWorker {
           durationSec,
           aspectRatio,
           subtitlePath: tmpSrtPath,
+          motionAssPath: tmpAssPath,
+          removeSilences: params.removeSilences === true,
+          normalizeAudio: params.normalizeAudio === true,
+          progressBar: params.progressBar === true,
+          accentHex,
+          bgMusicPath,
+          bgMusicVolume,
+          voiceoverPath,
           syntheticCard: !inputFullPath && job.engine === 'creator',
           signal: abort.signal,
         },
@@ -329,10 +442,23 @@ export class RenderQueueWorker {
         }
       );
 
+      // Generate preview thumbnail
+      const thumbFilename = `thumb-${job.id.slice(0, 8)}.jpg`;
+      const thumbRelPath = path.posix.join('assets', thumbFilename);
+      const thumbFullPath = path.join(this.storageDir, thumbRelPath);
+      const thumbOk = await generateThumbnail(fullOutputPath, thumbFullPath);
+      const thumbnailUrl = thumbOk ? `/storage/${thumbRelPath}` : undefined;
+
       const finishedAt = new Date().toISOString();
-      const nextParams = renderResult.warning
-        ? { ...params, warning: renderResult.warning }
-        : params;
+      const nextParams: Record<string, unknown> = {
+        ...params,
+        durationSec: renderResult.durationSec,
+        encoder: renderResult.encoder,
+        removedSilenceCount: renderResult.removedSilenceCount,
+        usedMotionGraphics: renderResult.usedMotionGraphics,
+        ...(thumbnailUrl ? { thumbnailUrl } : {}),
+        ...(renderResult.warning ? { warning: renderResult.warning } : {}),
+      };
 
       this.db
         .prepare(
@@ -372,6 +498,10 @@ export class RenderQueueWorker {
               sizeBytes: renderResult.sizeBytes,
               durationSec: renderResult.durationSec,
               format: aspectRatio,
+              encoder: renderResult.encoder,
+              removedSilenceCount: renderResult.removedSilenceCount,
+              usedMotionGraphics: renderResult.usedMotionGraphics,
+              ...(thumbnailUrl ? { thumbnailUrl } : {}),
               renderJobId: job.id,
             }),
             finishedAt
@@ -417,6 +547,13 @@ export class RenderQueueWorker {
       if (tmpSrtPath && fs.existsSync(tmpSrtPath)) {
         try {
           fs.unlinkSync(tmpSrtPath);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+      if (tmpAssPath && fs.existsSync(tmpAssPath)) {
+        try {
+          fs.unlinkSync(tmpAssPath);
         } catch {
           // Ignore cleanup errors
         }

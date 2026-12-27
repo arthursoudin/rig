@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import {
+  Brain,
   Check,
   Film,
   FolderOpen,
   Layers,
   Pencil,
+  Pin,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -12,6 +14,10 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  EngineId,
+  MemoryCategory,
+  MemoryItem,
+  MemoryScope,
   Preference,
   PreviewMedia,
   QueueSummary,
@@ -19,13 +25,27 @@ import type {
 } from '../api/client';
 
 interface RightPanelProps {
+  activeEngine: EngineId;
   preferences: Preference[];
+  memories: MemoryItem[];
   previewMedia: PreviewMedia | null;
   queueItems: RenderJob[];
   queueSummary: QueueSummary;
   onAddPreference: (key: string, value: string) => Promise<void>;
   onUpdatePreference: (id: string, value: string) => Promise<void>;
   onDeletePreference: (id: string) => Promise<void>;
+  onAddMemory: (payload: {
+    engine: MemoryScope;
+    category: MemoryCategory;
+    key: string;
+    content: string;
+    pinned?: boolean;
+  }) => Promise<void>;
+  onUpdateMemory: (
+    id: string,
+    patch: { pinned?: boolean; content?: string }
+  ) => Promise<void>;
+  onDeleteMemory: (id: string) => Promise<void>;
   onReviewJob: (jobId: string, reviewStatus: 'approved' | 'needs_revision') => Promise<void>;
   onRetryJob: (jobId: string) => Promise<void>;
   onDeleteJob: (jobId: string) => Promise<void>;
@@ -42,14 +62,28 @@ const JOB_STATUS_LABELS: Record<RenderJob['status'], { label: string; color: str
   cancelled: { label: 'Cancelado', color: 'var(--text-muted)' },
 };
 
+const MEMORY_CATEGORY_LABELS: Record<MemoryCategory, string> = {
+  style: 'Estilo',
+  brand: 'Marca',
+  audience: 'Público',
+  preference: 'Preferência',
+  fact: 'Fato',
+  feedback: 'Feedback',
+};
+
 export function RightPanel({
+  activeEngine,
   preferences,
+  memories,
   previewMedia,
   queueItems,
   queueSummary,
   onAddPreference,
   onUpdatePreference,
   onDeletePreference,
+  onAddMemory,
+  onUpdateMemory,
+  onDeleteMemory,
   onReviewJob,
   onRetryJob,
   onDeleteJob,
@@ -57,11 +91,19 @@ export function RightPanel({
   onOpenLibraryModal,
   onCloseMobile,
 }: RightPanelProps) {
+  const [sectionTab, setSectionTab] = useState<'session' | 'memory'>('session');
   const [showAddPref, setShowAddPref] = useState(false);
   const [prefKey, setPrefKey] = useState('');
   const [prefValue, setPrefValue] = useState('');
   const [editingPrefId, setEditingPrefId] = useState<string | null>(null);
   const [editingPrefValue, setEditingPrefValue] = useState('');
+
+  const [showAddMem, setShowAddMem] = useState(false);
+  const [memKey, setMemKey] = useState('');
+  const [memCategory, setMemCategory] = useState<MemoryCategory>('style');
+  const [memScope, setMemScope] = useState<MemoryScope>('global');
+  const [memContent, setMemContent] = useState('');
+  const [memPinned, setMemPinned] = useState(true);
 
   async function submitNewPref(event: React.FormEvent) {
     event.preventDefault();
@@ -70,6 +112,21 @@ export function RightPanel({
     setPrefKey('');
     setPrefValue('');
     setShowAddPref(false);
+  }
+
+  async function submitNewMemory(event: React.FormEvent) {
+    event.preventDefault();
+    if (!memKey.trim() || !memContent.trim()) return;
+    await onAddMemory({
+      engine: memScope,
+      category: memCategory,
+      key: memKey.trim(),
+      content: memContent.trim(),
+      pinned: memPinned,
+    });
+    setMemKey('');
+    setMemContent('');
+    setShowAddMem(false);
   }
 
   return (
@@ -91,133 +148,287 @@ export function RightPanel({
 
       {/* Fixed 4-section vertical stack */}
       <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]">
-        {/* 1. PREFERÊNCIAS SALVAS */}
+        {/* 1. PREFERÊNCIAS & MEMÓRIA */}
         <section className="p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
-              <SlidersHorizontal size={12} className="text-accent" />
+              {sectionTab === 'session' ? (
+                <SlidersHorizontal size={12} className="text-accent" />
+              ) : (
+                <Brain size={12} className="text-accent" />
+              )}
               <h3 className="font-mono-tech text-[10px] uppercase tracking-wider text-sec font-semibold">
-                Preferências Salvas
+                Preferências &amp; Memória
               </h3>
             </div>
             <button
               type="button"
-              onClick={() => setShowAddPref((prev) => !prev)}
+              onClick={() =>
+                sectionTab === 'session'
+                  ? setShowAddPref((prev) => !prev)
+                  : setShowAddMem((prev) => !prev)
+              }
               className="btn-tactile !p-1"
-              title="Adicionar preferência"
-              aria-label="Adicionar preferência"
+              title={sectionTab === 'session' ? 'Adicionar preferência' : 'Memorizar regra'}
+              aria-label={sectionTab === 'session' ? 'Adicionar preferência' : 'Memorizar regra'}
             >
-              {showAddPref ? <X size={12} /> : <Plus size={12} />}
+              {(sectionTab === 'session' ? showAddPref : showAddMem) ? (
+                <X size={12} />
+              ) : (
+                <Plus size={12} />
+              )}
             </button>
           </div>
 
-          {showAddPref && (
-            <form
-              onSubmit={(e) => void submitNewPref(e)}
-              className="p-2 rounded-[5px] border border-subtle bg-elevated space-y-1.5"
+          <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[5px] border border-subtle bg-base">
+            <button
+              type="button"
+              onClick={() => setSectionTab('session')}
+              className={`py-1 rounded-[4px] font-mono-tech text-[10px] cursor-pointer transition-colors ${
+                sectionTab === 'session'
+                  ? 'bg-elevated text-main border border-subtle'
+                  : 'text-mut hover:text-sec'
+              }`}
             >
-              <input
-                type="text"
-                required
-                value={prefKey}
-                onChange={(e) => setPrefKey(e.target.value)}
-                placeholder="Chave (ex: formato)"
-                className="rig-input w-full !py-1 font-mono-tech text-[11px]"
-              />
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  required
-                  value={prefValue}
-                  onChange={(e) => setPrefValue(e.target.value)}
-                  placeholder="Valor (ex: 9:16)"
-                  className="rig-input flex-1 min-w-0 !py-1 text-[11px]"
-                />
-                <button type="submit" className="btn-accent !py-1 !px-2.5 text-[11px]">
-                  Salvar
-                </button>
-              </div>
-            </form>
-          )}
+              Sessão ({preferences.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSectionTab('memory')}
+              className={`py-1 rounded-[4px] font-mono-tech text-[10px] cursor-pointer transition-colors ${
+                sectionTab === 'memory'
+                  ? 'bg-elevated text-main border border-subtle'
+                  : 'text-mut hover:text-sec'
+              }`}
+            >
+              Memória Longa ({memories.length})
+            </button>
+          </div>
 
-          {preferences.length === 0 ? (
-            <p className="text-[11px] text-mut leading-relaxed">
-              O agente salva suas preferências durante a conversa. Você também pode adicionar manualmente acima.
-            </p>
+          {sectionTab === 'session' ? (
+            <>
+              {showAddPref && (
+                <form
+                  onSubmit={(e) => void submitNewPref(e)}
+                  className="p-2 rounded-[5px] border border-subtle bg-elevated space-y-1.5"
+                >
+                  <input
+                    type="text"
+                    required
+                    value={prefKey}
+                    onChange={(e) => setPrefKey(e.target.value)}
+                    placeholder="Chave (ex: formato)"
+                    className="rig-input w-full !py-1 font-mono-tech text-[11px]"
+                  />
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      required
+                      value={prefValue}
+                      onChange={(e) => setPrefValue(e.target.value)}
+                      placeholder="Valor (ex: 9:16)"
+                      className="rig-input flex-1 min-w-0 !py-1 text-[11px]"
+                    />
+                    <button type="submit" className="btn-accent !py-1 !px-2.5 text-[11px]">
+                      Salvar
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {preferences.length === 0 ? (
+                <p className="text-[11px] text-mut leading-relaxed">
+                  O agente salva suas preferências desta sessão durante a conversa.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {preferences.map((pref) => {
+                    const isEditing = editingPrefId === pref.id;
+                    return (
+                      <div
+                        key={pref.id}
+                        className="rounded-[4px] border border-subtle bg-elevated px-2.5 py-1.5 text-[11px]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono-tech text-sec truncate">
+                            {pref.key}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPrefId(pref.id);
+                                setEditingPrefValue(pref.value);
+                              }}
+                              className="p-0.5 text-mut hover:text-main cursor-pointer"
+                              title="Editar preferência"
+                              aria-label={`Editar ${pref.key}`}
+                            >
+                              <Pencil size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void onDeletePreference(pref.id)}
+                              className="p-0.5 text-mut hover:text-[var(--status-err)] cursor-pointer"
+                              title="Remover preferência"
+                              aria-label={`Remover ${pref.key}`}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isEditing ? (
+                          <form
+                            onSubmit={async (e) => {
+                              e.preventDefault();
+                              await onUpdatePreference(pref.id, editingPrefValue);
+                              setEditingPrefId(null);
+                            }}
+                            className="mt-1.5 flex gap-1"
+                          >
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editingPrefValue}
+                              onChange={(e) => setEditingPrefValue(e.target.value)}
+                              className="rig-input flex-1 min-w-0 !py-0.5 text-[11px]"
+                            />
+                            <button type="submit" className="btn-accent !py-0.5 !px-1.5">
+                              <Check size={11} />
+                            </button>
+                          </form>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPrefId(pref.id);
+                              setEditingPrefValue(pref.value);
+                            }}
+                            className="mt-0.5 font-medium text-main text-left w-full truncate hover:text-accent cursor-pointer bg-transparent border-0 p-0"
+                          >
+                            {pref.value}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           ) : (
-            <div className="space-y-1.5">
-              {preferences.map((pref) => {
-                const isEditing = editingPrefId === pref.id;
-                return (
-                  <div
-                    key={pref.id}
-                    className="rounded-[4px] border border-subtle bg-elevated px-2.5 py-1.5 text-[11px]"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono-tech text-sec truncate">
-                        {pref.key}
-                      </span>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingPrefId(pref.id);
-                            setEditingPrefValue(pref.value);
-                          }}
-                          className="p-0.5 text-mut hover:text-main cursor-pointer"
-                          title="Editar preferência"
-                          aria-label={`Editar ${pref.key}`}
-                        >
-                          <Pencil size={11} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void onDeletePreference(pref.id)}
-                          className="p-0.5 text-mut hover:text-[var(--status-err)] cursor-pointer"
-                          title="Remover preferência"
-                          aria-label={`Remover ${pref.key}`}
-                        >
-                          <Trash2 size={11} />
-                        </button>
+            <>
+              {showAddMem && (
+                <form
+                  onSubmit={(e) => void submitNewMemory(e)}
+                  className="p-2 rounded-[5px] border border-subtle bg-elevated space-y-1.5"
+                >
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      value={memCategory}
+                      onChange={(e) => setMemCategory(e.target.value as MemoryCategory)}
+                      className="rig-input !py-1 font-mono-tech text-[10px]"
+                    >
+                      {Object.entries(MEMORY_CATEGORY_LABELS).map(([k, label]) => (
+                        <option key={k} value={k}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={memScope}
+                      onChange={(e) => setMemScope(e.target.value as MemoryScope)}
+                      className="rig-input !py-1 font-mono-tech text-[10px]"
+                    >
+                      <option value="global">Global</option>
+                      <option value={activeEngine}>
+                        {activeEngine === 'editor' ? 'Só Editor' : 'Só Criador'}
+                      </option>
+                    </select>
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    value={memKey}
+                    onChange={(e) => setMemKey(e.target.value)}
+                    placeholder="Título curto (ex: tom_do_canal)"
+                    className="rig-input w-full !py-1 font-mono-tech text-[11px]"
+                  />
+                  <textarea
+                    rows={2}
+                    required
+                    value={memContent}
+                    onChange={(e) => setMemContent(e.target.value)}
+                    placeholder="Regra para o agente sempre lembrar..."
+                    className="rig-input w-full !py-1 text-[11px] resize-none"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-1.5 text-[10px] font-mono-tech text-sec cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={memPinned}
+                        onChange={(e) => setMemPinned(e.target.checked)}
+                      />
+                      <span>Fixar sempre</span>
+                    </label>
+                    <button type="submit" className="btn-accent !py-1 !px-2.5 text-[11px]">
+                      Memorizar
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {memories.length === 0 ? (
+                <p className="text-[11px] text-mut leading-relaxed">
+                  Regras fixadas (tom, marca, estilo de legenda) entram automaticamente em todas as conversas.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {memories.map((mem) => (
+                    <div
+                      key={mem.id}
+                      className="rounded-[4px] border border-subtle bg-elevated px-2.5 py-1.5 text-[11px] space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span className="font-mono-tech text-[9px] px-1 py-0.5 rounded bg-panel border border-subtle text-accent shrink-0">
+                            {MEMORY_CATEGORY_LABELS[mem.category] ?? mem.category}
+                          </span>
+                          <span className="font-mono-tech text-[10px] text-main truncate">
+                            {mem.key}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void onUpdateMemory(mem.id, { pinned: !mem.pinned })}
+                            className={`p-0.5 cursor-pointer ${
+                              mem.pinned ? 'text-accent' : 'text-mut hover:text-main'
+                            }`}
+                            title={mem.pinned ? 'Desafixar' : 'Fixar memória'}
+                            aria-label={mem.pinned ? 'Desafixar memória' : 'Fixar memória'}
+                          >
+                            <Pin size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onDeleteMemory(mem.id)}
+                            className="p-0.5 text-mut hover:text-[var(--status-err)] cursor-pointer"
+                            title="Remover memória"
+                            aria-label={`Remover memória ${mem.key}`}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-sec leading-snug break-words">
+                        {mem.content}
                       </div>
                     </div>
-
-                    {isEditing ? (
-                      <form
-                        onSubmit={async (e) => {
-                          e.preventDefault();
-                          await onUpdatePreference(pref.id, editingPrefValue);
-                          setEditingPrefId(null);
-                        }}
-                        className="mt-1.5 flex gap-1"
-                      >
-                        <input
-                          type="text"
-                          autoFocus
-                          value={editingPrefValue}
-                          onChange={(e) => setEditingPrefValue(e.target.value)}
-                          className="rig-input flex-1 min-w-0 !py-0.5 text-[11px]"
-                        />
-                        <button type="submit" className="btn-accent !py-0.5 !px-1.5">
-                          <Check size={11} />
-                        </button>
-                      </form>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingPrefId(pref.id);
-                          setEditingPrefValue(pref.value);
-                        }}
-                        className="mt-0.5 font-medium text-main text-left w-full truncate hover:text-accent cursor-pointer bg-transparent border-0 p-0"
-                      >
-                        {pref.value}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </section>
 
@@ -302,6 +513,8 @@ export function RightPanel({
                 const start = typeof job.params.start === 'string' ? job.params.start : null;
                 const end = typeof job.params.end === 'string' ? job.params.end : null;
                 const format = typeof job.params.format === 'string' ? job.params.format : null;
+                const thumbnailUrl =
+                  typeof job.params.thumbnailUrl === 'string' ? job.params.thumbnailUrl : null;
                 const isApproved = job.review_status === 'approved';
                 const needsRevision = job.review_status === 'needs_revision';
 
@@ -311,17 +524,26 @@ export function RightPanel({
                     className="rounded-[5px] border border-subtle bg-elevated p-2.5 space-y-2"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-main truncate">
-                          {job.title}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5 font-mono-tech text-[10px] text-sec">
-                          {start && end && (
-                            <span>
-                              {start}–{end}
-                            </span>
-                          )}
-                          {format && <span className="text-accent">{format}</span>}
+                      <div className="flex items-center gap-2 min-w-0">
+                        {thumbnailUrl && (
+                          <img
+                            src={thumbnailUrl}
+                            alt={job.title}
+                            className="w-10 h-14 object-cover rounded-[3px] border border-subtle bg-black shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-main truncate">
+                            {job.title}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5 font-mono-tech text-[10px] text-sec">
+                            {start && end && (
+                              <span>
+                                {start}–{end}
+                              </span>
+                            )}
+                            {format && <span className="text-accent">{format}</span>}
+                          </div>
                         </div>
                       </div>
                       {job.output_url && (
