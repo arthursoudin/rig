@@ -1,16 +1,428 @@
-// TODO(Fase 3): Implementar worker real da fila de exportação em lote consumindo render_queue no SQLite.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type Database from 'better-sqlite3';
+import { resolveSafeStoragePath } from '../config.js';
+import type { EventBus } from '../services/events.js';
+import type { EngineId, RenderJob, RenderStatus, ReviewStatus } from '../types.js';
+import {
+  parseTimecodeToSeconds,
+  renderClip,
+  writeSrtFile,
+} from './ffmpeg.js';
+
+interface QueueRow {
+  id: string;
+  conversation_id: string | null;
+  engine: EngineId;
+  title: string;
+  status: RenderStatus;
+  review_status: ReviewStatus;
+  progress: number;
+  input_path: string | null;
+  output_path: string | null;
+  params_json: string;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function safeJson<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function mapQueueRow(row: QueueRow): RenderJob {
+  return {
+    id: row.id,
+    conversation_id: row.conversation_id,
+    engine: row.engine,
+    title: row.title,
+    status: row.status,
+    review_status: row.review_status,
+    progress: row.progress,
+    input_path: row.input_path,
+    output_path: row.output_path,
+    output_url: row.output_path ? `/storage/${row.output_path.replace(/^\/+/, '')}` : null,
+    params: safeJson<Record<string, unknown>>(row.params_json, {}),
+    error_message: row.error_message,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function slugify(raw: string): string {
+  return (
+    raw
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 48) || 'clip'
+  );
+}
+
+function parseAspectRatio(raw: unknown): '9:16' | '16:9' | '1:1' {
+  if (raw === '16:9' || raw === '1:1' || raw === '9:16') return raw;
+  if (typeof raw === 'string') {
+    if (raw.includes('16:9') || raw.includes('1080p')) return '16:9';
+    if (raw.includes('1:1')) return '1:1';
+  }
+  return '9:16';
+}
+
+export interface RenderQueueWorkerOptions {
+  db: Database.Database;
+  storageDir: string;
+  events: EventBus;
+  pollIntervalMs?: number;
+}
+
 export class RenderQueueWorker {
+  private readonly db: Database.Database;
+  private readonly storageDir: string;
+  private readonly events: EventBus;
+  private readonly pollIntervalMs: number;
   private running = false;
+  private draining = false;
+  private timer: NodeJS.Timeout | null = null;
+  private activeJobId: string | null = null;
+  private activeAbort: AbortController | null = null;
+
+  constructor(options: RenderQueueWorkerOptions) {
+    this.db = options.db;
+    this.storageDir = options.storageDir;
+    this.events = options.events;
+    this.pollIntervalMs = options.pollIntervalMs ?? 2500;
+  }
 
   start(): void {
+    if (this.running) return;
     this.running = true;
+
+    // Reset stale processing jobs after unexpected shutdown
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE render_queue SET status = 'queued', progress = 0, updated_at = ?
+         WHERE status = 'processing'`
+      )
+      .run(now);
+
+    this.timer = setInterval(() => {
+      void this.drain();
+    }, this.pollIntervalMs);
+    this.timer.unref?.();
+
+    void this.drain();
   }
 
   stop(): void {
     this.running = false;
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+    this.activeAbort?.abort();
   }
 
   isRunning(): boolean {
     return this.running;
+  }
+
+  wake(): void {
+    if (!this.running) return;
+    setImmediate(() => {
+      void this.drain();
+    });
+  }
+
+  cancelJob(jobId: string): void {
+    if (this.activeJobId === jobId) {
+      this.activeAbort?.abort();
+    }
+  }
+
+  private emitJobUpdate(jobId: string): void {
+    const row = this.db
+      .prepare(`SELECT * FROM render_queue WHERE id = ?`)
+      .get(jobId) as QueueRow | undefined;
+    if (row) {
+      this.events.emit('queue:updated', { action: 'updated', job: mapQueueRow(row) });
+    }
+  }
+
+  private resolveInputFullPath(job: QueueRow, params: Record<string, unknown>): string | null {
+    // 1. Explicit job.input_path
+    if (job.input_path) {
+      const candidate = resolveSafeStoragePath(this.storageDir, job.input_path);
+      if (candidate && fs.existsSync(candidate)) return candidate;
+    }
+
+    // 2. params.library_item_id
+    if (typeof params.library_item_id === 'string' && params.library_item_id.trim()) {
+      const row = this.db
+        .prepare(`SELECT file_path FROM library_items WHERE id = ? AND engine = ?`)
+        .get(params.library_item_id.trim(), job.engine) as
+        | { file_path: string | null }
+        | undefined;
+      if (row?.file_path) {
+        const candidate = resolveSafeStoragePath(this.storageDir, row.file_path);
+        if (candidate && fs.existsSync(candidate)) return candidate;
+      }
+    }
+
+    // 3. params.handle
+    if (typeof params.handle === 'string' && params.handle.trim()) {
+      const clean = params.handle.replace(/^@+/, '').toLowerCase();
+      const row = this.db
+        .prepare(`SELECT file_path FROM library_items WHERE engine = ? AND LOWER(handle) = ?`)
+        .get(job.engine, clean) as { file_path: string | null } | undefined;
+      if (row?.file_path) {
+        const candidate = resolveSafeStoragePath(this.storageDir, row.file_path);
+        if (candidate && fs.existsSync(candidate)) return candidate;
+      }
+    }
+
+    // 4. Latest uploaded video in this engine
+    const fallbackRow = this.db
+      .prepare(
+        `SELECT file_path FROM library_items
+         WHERE engine = ? AND file_path IS NOT NULL
+           AND (LOWER(file_path) LIKE '%.mp4' OR LOWER(file_path) LIKE '%.mov'
+                OR LOWER(file_path) LIKE '%.mkv' OR LOWER(file_path) LIKE '%.webm'
+                OR LOWER(file_path) LIKE '%.avi')
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(job.engine) as { file_path: string | null } | undefined;
+
+    if (fallbackRow?.file_path) {
+      const candidate = resolveSafeStoragePath(this.storageDir, fallbackRow.file_path);
+      if (candidate && fs.existsSync(candidate)) return candidate;
+    }
+
+    return null;
+  }
+
+  private resolveSubtitleFile(params: Record<string, unknown>): string | null {
+    let segments: Array<{ startSec: number; endSec: number; text: string }> = [];
+
+    if (Array.isArray(params.captions)) {
+      segments = params.captions
+        .filter((c) => c && typeof c === 'object')
+        .map((c: any) => ({
+          startSec: Number(c.startSec ?? c.start ?? 0),
+          endSec: Number(c.endSec ?? c.end ?? 0),
+          text: String(c.text ?? ''),
+        }));
+    } else if (typeof params.transcript_id === 'string' && params.transcript_id.trim()) {
+      const row = this.db
+        .prepare(`SELECT segments_json FROM transcripts WHERE id = ?`)
+        .get(params.transcript_id.trim()) as { segments_json: string } | undefined;
+      if (row) {
+        const rawSegs = safeJson<Array<{ startSec: number; endSec: number; text: string }>>(
+          row.segments_json,
+          []
+        );
+        const clipStart = parseTimecodeToSeconds(params.start as string | number | undefined) ?? 0;
+        const clipEnd = parseTimecodeToSeconds(params.end as string | number | undefined);
+        segments = rawSegs
+          .filter((s) => s.endSec > clipStart && (clipEnd === undefined || s.startSec < clipEnd))
+          .map((s) => ({
+            startSec: Math.max(0, s.startSec - clipStart),
+            endSec:
+              clipEnd !== undefined
+                ? Math.min(clipEnd - clipStart, s.endSec - clipStart)
+                : s.endSec - clipStart,
+            text: s.text,
+          }));
+      }
+    }
+
+    if (segments.length === 0) return null;
+    const tmpSrt = path.join(os.tmpdir(), `rig-srt-${crypto.randomUUID()}.srt`);
+    writeSrtFile(segments, tmpSrt);
+    return tmpSrt;
+  }
+
+  private async drain(): Promise<void> {
+    if (!this.running || this.draining) return;
+    this.draining = true;
+
+    try {
+      while (this.running) {
+        const nextJob = this.db
+          .prepare(
+            `SELECT * FROM render_queue WHERE status = 'queued' ORDER BY created_at ASC, rowid ASC LIMIT 1`
+          )
+          .get() as QueueRow | undefined;
+
+        if (!nextJob) break;
+        await this.processJob(nextJob);
+      }
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  private async processJob(job: QueueRow): Promise<void> {
+    const abort = new AbortController();
+    this.activeJobId = job.id;
+    this.activeAbort = abort;
+
+    const params = safeJson<Record<string, unknown>>(job.params_json, {});
+    const nowStart = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE render_queue SET status = 'processing', progress = 5, error_message = NULL, updated_at = ?
+         WHERE id = ? AND status = 'queued'`
+      )
+      .run(nowStart, job.id);
+    this.emitJobUpdate(job.id);
+
+    const exportsDir = path.join(this.storageDir, 'exports');
+    fs.mkdirSync(exportsDir, { recursive: true });
+    const filename = `${Date.now()}-${job.id.slice(0, 8)}-${slugify(job.title)}.mp4`;
+    const relativeOutput = path.posix.join('exports', filename);
+    const fullOutputPath = path.join(exportsDir, filename);
+    let tmpSrtPath: string | null = null;
+
+    try {
+      const inputFullPath = this.resolveInputFullPath(job, params);
+      if (!inputFullPath && job.engine === 'editor') {
+        throw new Error(
+          'Nenhum vídeo de entrada encontrado na biblioteca do Modo Editor.'
+        );
+      }
+
+      tmpSrtPath = this.resolveSubtitleFile(params);
+      const startSec = parseTimecodeToSeconds(params.start as string | number | undefined);
+      const endSec = parseTimecodeToSeconds(params.end as string | number | undefined);
+      const durationSec =
+        typeof params.durationSec === 'number' ? params.durationSec : undefined;
+      const aspectRatio = parseAspectRatio(params.format);
+
+      const renderResult = await renderClip(
+        {
+          inputPath: inputFullPath,
+          outputPath: fullOutputPath,
+          startSec,
+          endSec,
+          durationSec,
+          aspectRatio,
+          subtitlePath: tmpSrtPath,
+          syntheticCard: !inputFullPath && job.engine === 'creator',
+          signal: abort.signal,
+        },
+        (pct) => {
+          const ts = new Date().toISOString();
+          this.db
+            .prepare(`UPDATE render_queue SET progress = ?, updated_at = ? WHERE id = ? AND status = 'processing'`)
+            .run(pct, ts, job.id);
+          this.emitJobUpdate(job.id);
+        }
+      );
+
+      const finishedAt = new Date().toISOString();
+      const nextParams = renderResult.warning
+        ? { ...params, warning: renderResult.warning }
+        : params;
+
+      this.db
+        .prepare(
+          `UPDATE render_queue
+           SET status = 'completed', progress = 100, output_path = ?, params_json = ?, error_message = NULL, updated_at = ?
+           WHERE id = ?`
+        )
+        .run(relativeOutput, JSON.stringify(nextParams), finishedAt, job.id);
+      this.emitJobUpdate(job.id);
+
+      // Register rendered clip in Modo Editor's generated_clips library
+      if (job.engine === 'editor') {
+        const libId = crypto.randomUUID();
+        const baseHandle = slugify(job.title).slice(0, 48);
+        let handle = baseHandle;
+        let suffix = 2;
+        while (
+          this.db
+            .prepare(`SELECT 1 FROM library_items WHERE engine = 'editor' AND handle = ?`)
+            .get(handle)
+        ) {
+          handle = `${baseHandle}_${suffix}`;
+          suffix += 1;
+        }
+        this.db
+          .prepare(
+            `INSERT INTO library_items (id, engine, category, name, handle, file_path, metadata_json, created_at)
+             VALUES (?, 'editor', 'generated_clips', ?, ?, ?, ?, ?)`
+          )
+          .run(
+            libId,
+            job.title,
+            handle,
+            relativeOutput,
+            JSON.stringify({
+              mimeType: 'video/mp4',
+              sizeBytes: renderResult.sizeBytes,
+              durationSec: renderResult.durationSec,
+              format: aspectRatio,
+              renderJobId: job.id,
+            }),
+            finishedAt
+          );
+        this.events.emit('library:updated', { action: 'generated', id: libId });
+      }
+    } catch (err) {
+      if (fs.existsSync(fullOutputPath)) {
+        try {
+          fs.unlinkSync(fullOutputPath);
+        } catch {
+          // Ignore partial cleanup failure
+        }
+      }
+
+      const rowCheck = this.db
+        .prepare(`SELECT status FROM render_queue WHERE id = ?`)
+        .get(job.id) as { status: RenderStatus } | undefined;
+
+      if (!rowCheck || rowCheck.status === 'cancelled') {
+        return;
+      }
+
+      const aborted = (err as Error)?.name === 'AbortError';
+      const failedAt = new Date().toISOString();
+      if (aborted) {
+        this.db
+          .prepare(
+            `UPDATE render_queue SET status = 'cancelled', error_message = NULL, updated_at = ? WHERE id = ?`
+          )
+          .run(failedAt, job.id);
+      } else {
+        const message =
+          err instanceof Error ? err.message.slice(0, 500) : 'Erro ao renderizar vídeo.';
+        this.db
+          .prepare(
+            `UPDATE render_queue SET status = 'failed', error_message = ?, updated_at = ? WHERE id = ?`
+          )
+          .run(message, failedAt, job.id);
+      }
+      this.emitJobUpdate(job.id);
+    } finally {
+      if (tmpSrtPath && fs.existsSync(tmpSrtPath)) {
+        try {
+          fs.unlinkSync(tmpSrtPath);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+      this.activeJobId = null;
+      this.activeAbort = null;
+    }
   }
 }

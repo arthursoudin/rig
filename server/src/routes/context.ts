@@ -1,4 +1,6 @@
 import type Database from 'better-sqlite3';
+import type { AgentOrchestrator } from '../agents/orchestrator.js';
+import type { RenderQueueWorker } from '../media/queueWorker.js';
 import type { EventBus } from '../services/events.js';
 
 export interface RouteDeps {
@@ -7,6 +9,8 @@ export interface RouteDeps {
   events: EventBus;
   host: string;
   port: number;
+  orchestrator: AgentOrchestrator;
+  queueWorker?: RenderQueueWorker;
 }
 
 export function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {

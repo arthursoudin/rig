@@ -10,10 +10,11 @@ import {
   Smartphone,
   XCircle,
 } from 'lucide-react';
-import type {
-  RigSettings,
-  SettingsPatch,
-  SystemStatusResponse,
+import {
+  rigApi,
+  type RigSettings,
+  type SettingsPatch,
+  type SystemStatusResponse,
 } from '../api/client';
 
 interface AgentsEnginePageProps {
@@ -54,6 +55,10 @@ export function AgentsEnginePage({
 }: AgentsEnginePageProps) {
   const [providers, setProviders] = useState(settings.byoa_providers);
   const [savingProviders, setSavingProviders] = useState(false);
+  const [testingProvider, setTestingProvider] = useState<ProviderKey | null>(null);
+  const [testResults, setTestResults] = useState<
+    Partial<Record<ProviderKey, { ok: boolean; message: string }>>
+  >({});
   const [refreshing, setRefreshing] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 
@@ -83,6 +88,30 @@ export function AgentsEnginePage({
       );
     } finally {
       setSavingProviders(false);
+    }
+  }
+
+  async function handleTestProvider(id: ProviderKey, label: string) {
+    setTestingProvider(id);
+    try {
+      const cfg = providers[id];
+      const result = await rigApi.testByoaProvider({
+        provider: id,
+        apiKey: id === 'ollama' ? undefined : cfg.apiKey,
+        baseUrl: id === 'ollama' ? cfg.baseUrl : undefined,
+        model: cfg.model,
+      });
+      setTestResults((prev) => ({
+        ...prev,
+        [id]: { ok: result.ok, message: result.message },
+      }));
+      onToast(`${label}: ${result.message}`, result.ok ? 'success' : 'error');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Falha no teste.';
+      setTestResults((prev) => ({ ...prev, [id]: { ok: false, message } }));
+      onToast(`${label}: ${message}`, 'error');
+    } finally {
+      setTestingProvider(null);
     }
   }
 
@@ -142,6 +171,8 @@ export function AgentsEnginePage({
           <div className="space-y-3">
             {PROVIDER_META.map((meta) => {
               const cfg = providers[meta.id];
+              const testRes = testResults[meta.id];
+              const isTesting = testingProvider === meta.id;
               const isConfigured = meta.isLocal
                 ? Boolean(cfg.baseUrl?.trim())
                 : Boolean(cfg.configured || (cfg.apiKey && !cfg.apiKey.startsWith('••••')));
@@ -221,17 +252,24 @@ export function AgentsEnginePage({
                     />
                     <button
                       type="button"
-                      onClick={() =>
-                        onToast(
-                          `Teste real de conexão com ${meta.label} será ativado na Fase 3.`,
-                          'info'
-                        )
-                      }
+                      disabled={isTesting}
+                      onClick={() => void handleTestProvider(meta.id, meta.label)}
                       className="btn-tactile !py-1.5 !px-2.5 text-[11px] shrink-0"
                     >
-                      Testar
+                      {isTesting ? 'Testando...' : 'Testar'}
                     </button>
                   </div>
+
+                  {testRes && (
+                    <div
+                      className="font-mono-tech text-[10px] leading-snug break-words"
+                      style={{
+                        color: testRes.ok ? 'var(--status-ok)' : 'var(--status-err)',
+                      }}
+                    >
+                      {testRes.message}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -334,7 +372,7 @@ export function AgentsEnginePage({
                   <span>FFmpeg</span>
                 </span>
                 <span className="text-sec">
-                  {systemStatus?.hardware.ffmpeg.available ? 'OK' : 'Ausente (Fase 3)'}
+                  {systemStatus?.hardware.ffmpeg.available ? 'OK' : 'Não instalado'}
                 </span>
               </div>
 
@@ -350,7 +388,7 @@ export function AgentsEnginePage({
                 <span className="text-sec">
                   {systemStatus?.hardware.whisper.available
                     ? systemStatus.hardware.whisper.backend ?? 'OK'
-                    : 'Ausente (Fase 3)'}
+                    : 'Não instalado (usa API OpenAI)'}
                 </span>
               </div>
 

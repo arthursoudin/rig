@@ -583,7 +583,61 @@ export const rigApi = {
       `/api/queue/${encodeURIComponent(id)}`,
       { method: 'DELETE' }
     ),
+
+  sendAgentChat: (
+    conversationId: string,
+    payload: { content: string; model?: string },
+    signal?: AbortSignal
+  ) =>
+    requestJson<{
+      userMessage: Message;
+      agentMessage: Message;
+      providerUsed: string;
+    }>(`/api/conversations/${encodeURIComponent(conversationId)}/chat`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
+    }),
+
+  abortAgentChat: (conversationId: string) =>
+    requestJson<{ ok: boolean; aborted: boolean }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/abort`,
+      { method: 'POST' }
+    ),
+
+  approvePlan: (conversationId: string, messageId: string) =>
+    requestJson<{ message: Message; jobs: RenderJob[] }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/approve-plan`,
+      { method: 'POST' }
+    ),
+
+  testByoaProvider: (payload: {
+    provider: 'anthropic' | 'gemini' | 'openai' | 'ollama';
+    apiKey?: string;
+    baseUrl?: string;
+    model?: string;
+  }) =>
+    requestJson<{
+      ok: boolean;
+      status: number;
+      latencyMs: number;
+      message: string;
+      models?: string[];
+    }>('/api/agents/test-provider', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
+
+export interface AgentStreamPayload {
+  conversationId: string;
+  phase: 'started' | 'task' | 'delta' | 'done' | 'error';
+  tasks: MessageTask[];
+  content?: string;
+  plan?: EditPlan | Record<string, unknown> | null;
+  message?: Message;
+  error?: string;
+}
 
 export interface RigEventHandlers {
   onSettingsUpdated?: (payload: RigSettings) => void;
@@ -591,6 +645,7 @@ export interface RigEventHandlers {
   onLibraryUpdated?: (payload: unknown) => void;
   onPreferencesUpdated?: (payload: unknown) => void;
   onQueueUpdated?: (payload: unknown) => void;
+  onAgentStream?: (payload: AgentStreamPayload) => void;
   onConnectionChange?: (connected: boolean) => void;
 }
 
@@ -639,6 +694,15 @@ export function subscribeEvents(handlers: RigEventHandlers): () => void {
       handlers.onQueueUpdated?.(JSON.parse((event as MessageEvent).data));
     } catch {
       handlers.onQueueUpdated?.(null);
+    }
+  });
+
+  source.addEventListener('agent:stream', (event) => {
+    try {
+      const data = JSON.parse((event as MessageEvent).data) as AgentStreamPayload;
+      handlers.onAgentStream?.(data);
+    } catch {
+      // Ignore malformed stream payload
     }
   });
 

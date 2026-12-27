@@ -1,6 +1,6 @@
 import type { RigSettings } from '../types.js';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -57,6 +57,16 @@ CREATE TABLE IF NOT EXISTS library_items (
   UNIQUE(engine, handle)
 );
 
+CREATE TABLE IF NOT EXISTS transcripts (
+  id TEXT PRIMARY KEY,
+  library_item_id TEXT REFERENCES library_items(id) ON DELETE CASCADE,
+  language TEXT,
+  backend TEXT NOT NULL,
+  full_text TEXT NOT NULL,
+  segments_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS workflows (
   id TEXT PRIMARY KEY,
   engine TEXT NOT NULL CHECK(engine IN ('editor', 'creator')),
@@ -100,6 +110,9 @@ CREATE INDEX IF NOT EXISTS idx_messages_conversation_created
 
 CREATE INDEX IF NOT EXISTS idx_library_engine_category_created
   ON library_items(engine, category, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_transcripts_library_created
+  ON transcripts(library_item_id, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_render_queue_conversation_created
   ON render_queue(conversation_id, created_at DESC);

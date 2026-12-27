@@ -4,6 +4,7 @@ import {
   rigApi,
   subscribeEvents,
   type AccentId,
+  type AgentStreamPayload,
   type EngineId,
   type PageId,
   type RigSettings,
@@ -26,6 +27,7 @@ export function App() {
   const [apiOnline, setApiOnline] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [agentStream, setAgentStream] = useState<AgentStreamPayload | null>(null);
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
   const [pendingSlashCommand, setPendingSlashCommand] = useState<string | null>(null);
@@ -104,6 +106,9 @@ export function App() {
       onLibraryUpdated: bump,
       onPreferencesUpdated: bump,
       onQueueUpdated: bump,
+      onAgentStream: (payload) => {
+        setAgentStream(payload);
+      },
     });
   }, []);
 
@@ -246,6 +251,7 @@ export function App() {
             engineMeta={engineMeta}
             selectedModel={settings.default_model}
             refreshTick={refreshTick}
+            agentStream={agentStream}
             leftDrawerOpen={leftDrawerOpen}
             rightDrawerOpen={rightDrawerOpen}
             pendingSlashCommand={pendingSlashCommand}

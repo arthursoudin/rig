@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   isVideoItem,
   rigApi,
+  type AgentStreamPayload,
   type Conversation,
-  type EditPlanItem,
   type EngineId,
   type EngineMeta,
   type LibraryItem,
@@ -26,6 +26,7 @@ interface WorkbenchPageProps {
   engineMeta: EngineMeta;
   selectedModel: string;
   refreshTick: number;
+  agentStream: AgentStreamPayload | null;
   leftDrawerOpen: boolean;
   rightDrawerOpen: boolean;
   pendingSlashCommand: string | null;
@@ -50,6 +51,7 @@ export function WorkbenchPage({
   engineMeta,
   selectedModel,
   refreshTick,
+  agentStream,
   leftDrawerOpen,
   rightDrawerOpen,
   pendingSlashCommand,
@@ -71,12 +73,15 @@ export function WorkbenchPage({
   const [previewMedia, setPreviewMedia] = useState<PreviewMedia | null>(null);
   const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
+  const [streamingTasks, setStreamingTasks] = useState<MessageTask[] | null>(null);
   const [libraryModalOpen, setLibraryModalOpen] = useState(false);
   const [libraryModalCategory, setLibraryModalCategory] = useState('all');
 
   const abortRef = useRef<AbortController | null>(null);
   const activeConvRef = useRef<string | null>(null);
   activeConvRef.current = activeConversationId;
+  const previewRef = useRef<PreviewMedia | null>(null);
+  previewRef.current = previewMedia;
 
   const loadLibrary = useCallback(async () => {
     try {
@@ -152,6 +157,19 @@ export function WorkbenchPage({
       const res = await rigApi.listQueue({ engine: activeEngine });
       setQueueItems(res.items);
       setQueueSummary(res.summary);
+      // Auto-load first completed rendered video when preview is empty
+      if (!previewRef.current) {
+        const firstReady = res.items.find(
+          (job) => job.status === 'completed' && job.output_url
+        );
+        if (firstReady?.output_url) {
+          setPreviewMedia({
+            title: firstReady.title,
+            url: firstReady.output_url,
+            subtitle: `Exportação FFmpeg (${String(firstReady.params.format ?? '9:16')})`,
+          });
+        }
+      }
     } catch {
       setQueueItems([]);
       setQueueSummary(EMPTY_SUMMARY);
@@ -173,6 +191,7 @@ export function WorkbenchPage({
     setActiveConversationId(null);
     setMessages([]);
     setPreviewMedia(null);
+    setStreamingTasks(null);
     setLibraryModalOpen(false);
 
     void (async () => {
@@ -212,6 +231,17 @@ export function WorkbenchPage({
     }
   }, [refreshTick]);
 
+  // Update live inline sub-agent tasks from SSE agent:stream
+  useEffect(() => {
+    if (!agentStream) return;
+    if (agentStream.conversationId !== activeConvRef.current) return;
+    if (agentStream.phase === 'started' || agentStream.phase === 'task' || agentStream.phase === 'delta') {
+      setStreamingTasks(agentStream.tasks);
+    } else if (agentStream.phase === 'done' || agentStream.phase === 'error') {
+      setStreamingTasks(null);
+    }
+  }, [agentStream]);
+
   // Handle "Executar no Chat" handoff from WorkflowsPage
   useEffect(() => {
     if (!pendingSlashCommand) return;
@@ -224,6 +254,7 @@ export function WorkbenchPage({
 
   async function selectConversation(conversationId: string) {
     setActiveConversationId(conversationId);
+    setStreamingTasks(null);
     await Promise.all([
       loadConversationDetail(conversationId),
       loadPreferences(conversationId),
@@ -243,6 +274,7 @@ export function WorkbenchPage({
       await loadConversations();
       setActiveConversationId(created.id);
       setMessages([]);
+      setStreamingTasks(null);
       await loadPreferences(created.id);
       onToast('Nova conversa criada.', 'info');
     } catch (err) {
@@ -276,129 +308,11 @@ export function WorkbenchPage({
     }
   }
 
-  function buildAgentReply(
-    prompt: string,
-    conv: Conversation
-  ): { content: string; tasks: MessageTask[] | null; plan: unknown | null; matchedWorkflow: Workflow | null } {
-    const trimmed = prompt.trim();
-    const matchedWorkflow = trimmed.startsWith('/')
-      ? workflows.find(
-          (wf) =>
-            trimmed === wf.slash_command ||
-            trimmed.startsWith(`${wf.slash_command} `)
-        ) ?? null
-      : null;
-
-    if (matchedWorkflow) {
-      const tasks: MessageTask[] = matchedWorkflow.steps.map((step, idx) => ({
-        id: `wf-step-${idx + 1}`,
-        label: step.tool ? `${step.tool} — ${step.label}` : step.label,
-        status: idx === 0 ? 'completed' : 'pending',
-        detail: idx === 0 ? 'pronto' : 'Fase 3',
-      }));
-
-      const planItems: EditPlanItem[] = matchedWorkflow.steps
-        .filter((step) => step.label.trim().length > 0)
-        .map((step) => ({
-          title: step.label,
-          format: conv.engine === 'editor' ? '9:16' : '1080p',
-          notes: step.tool ? `Ferramenta: ${step.tool}` : 'Etapa configurada no fluxo',
-        }));
-
-      return {
-        matchedWorkflow,
-        tasks,
-        plan: {
-          summary: `Fluxo ${matchedWorkflow.slash_command} carregado para aprovação antes de enviar à fila.`,
-          items: planItems.length > 0 ? planItems : [{ title: matchedWorkflow.name, format: '9:16' }],
-        },
-        content: `Fluxo ${matchedWorkflow.slash_command} (${matchedWorkflow.name}) preparado no ${engineMeta.label}.\n\nRevise o plano abaixo e clique em "Aprovar e Renderizar" para enfileirar as etapas no SQLite. A execução automática por LLM (BYOA) e FFmpeg/Whisper será ativada na Fase 3.`,
-      };
-    }
-
-    const handles = Array.from(trimmed.matchAll(/@([a-zA-Z0-9_-]+)/g)).map(
-      (m) => `@${m[1]}`
-    );
-    const wantsPlan = /(plano|cortes?|shorts?|roteiro|cenas?|editar|criar|gerar)/i.test(
-      trimmed
-    );
-
-    const tasks: MessageTask[] = [
-      { id: 't-ctx', label: 'ler_contexto_e_preferencias', status: 'completed', detail: 'OK' },
-      ...(handles.length > 0
-        ? [
-            {
-              id: 't-lib',
-              label: `referenciar_biblioteca (${handles.join(', ')})`,
-              status: 'completed' as const,
-              detail: `${handles.length} item(s)`,
-            },
-          ]
-        : []),
-      {
-        id: 't-byoa',
-        label: 'aguardar_motor_byoa_ffmpeg',
-        status: 'pending',
-        detail: 'Fase 3',
-      },
-    ];
-
-    const plan = wantsPlan
-      ? {
-          summary:
-            'Esboço estrutural da sessão (exemplo de aprovação da Fase 2). Ao aprovar, os itens vão para a fila real no SQLite.',
-          items:
-            conv.engine === 'editor'
-              ? [
-                  {
-                    title: 'Corte #1 — Gancho principal',
-                    start: '00:00:15',
-                    end: '00:01:02',
-                    format: '9:16',
-                    notes: handles.length > 0 ? `Baseado em ${handles[0]}` : 'Legenda dinâmica',
-                  },
-                  {
-                    title: 'Corte #2 — Desenvolvimento',
-                    start: '00:04:10',
-                    end: '00:04:58',
-                    format: '9:16',
-                    notes: 'Remoção de silêncios (-32dB)',
-                  },
-                ]
-              : [
-                  {
-                    title: 'Cena #1 — Abertura e Gancho',
-                    start: '00:00:00',
-                    end: '00:00:12',
-                    format: '9:16',
-                    notes: handles.length > 0 ? `Asset ${handles[0]}` : 'Narração inicial',
-                  },
-                  {
-                    title: 'Cena #2 — Clímax da História',
-                    start: '00:00:12',
-                    end: '00:00:48',
-                    format: '9:16',
-                    notes: 'Legenda sincronizada',
-                  },
-                ],
-        }
-      : null;
-
-    const handleNote =
-      handles.length > 0 ? ` Referências vinculadas: ${handles.join(', ')}.` : '';
-
-    return {
-      matchedWorkflow: null,
-      tasks,
-      plan,
-      content: `Solicitação registrada no ${engineMeta.label}.${handleNote}\n\nNesta Fase 2, o chat, o bloco de tarefas, o plano de aprovação e a fila já estão persistindo em tempo real no SQLite. A conexão ao vivo com seu provedor BYOA, Whisper e FFmpeg entra na Fase 3.`,
-    };
-  }
-
   async function handleSendMessage(rawContent: string) {
     const controller = new AbortController();
     abortRef.current = controller;
     setSending(true);
+    setStreamingTasks([]);
 
     try {
       let conv = activeConversation;
@@ -410,62 +324,48 @@ export function WorkbenchPage({
           submode: engineMeta.submodes[0]?.id,
         });
         setActiveConversationId(conv.id);
-      } else if (
-        (conv.title === 'Nova Sessão de Edição' ||
-          conv.title === 'Nova Sessão Criadora') &&
-        messages.length === 0
-      ) {
-        conv = await rigApi.updateConversation(conv.id, {
-          title: rawContent.slice(0, 48).trim(),
-        });
+        activeConvRef.current = conv.id;
       }
 
-      const userMsg = await rigApi.createMessage(
-        conv.id,
-        { role: 'user', content: rawContent },
-        controller.signal
-      );
-      setMessages((prev) => [...prev, userMsg]);
       setDraftText('');
-
-      const reply = buildAgentReply(rawContent, conv);
-      if (reply.matchedWorkflow) {
-        await rigApi.updateWorkflow(reply.matchedWorkflow.id, {
-          run_count: reply.matchedWorkflow.run_count + 1,
-        });
-        void loadWorkflows();
-      }
-
-      const agentMsg = await rigApi.createMessage(
+      const result = await rigApi.sendAgentChat(
         conv.id,
-        {
-          role: 'agent',
-          content: reply.content,
-          tasks: reply.tasks,
-          plan: reply.plan,
-          plan_status: reply.plan ? 'pending' : null,
-        },
+        { content: rawContent, model: selectedModel },
         controller.signal
       );
-      setMessages((prev) => [...prev, agentMsg]);
+
+      await loadConversationDetail(conv.id);
       void loadConversations();
+      void loadPreferences(conv.id);
+      void loadWorkflows();
+
+      if (result.providerUsed !== 'local-pipeline') {
+        onToast('Resposta concluída.', 'info');
+      }
     } catch (err) {
       if ((err as Error).name === 'AbortError') {
-        onToast('Envio interrompido.', 'info');
+        onToast('Execução interrompida.', 'info');
       } else {
         onToast(
           err instanceof Error ? err.message : 'Erro ao enviar mensagem.',
           'error'
         );
       }
+      if (activeConvRef.current) {
+        void loadConversationDetail(activeConvRef.current);
+      }
     } finally {
       abortRef.current = null;
       setSending(false);
+      setStreamingTasks(null);
     }
   }
 
   function handleStopGenerating() {
     abortRef.current?.abort();
+    if (activeConvRef.current) {
+      void rigApi.abortAgentChat(activeConvRef.current).catch(() => {});
+    }
   }
 
   function handleInsertHandle(item: LibraryItem) {
@@ -619,17 +519,13 @@ export function WorkbenchPage({
       idx > 0
         ? [...messages.slice(0, idx)].reverse().find((m) => m.role === 'user')
         : null;
-    const prompt = prevUser?.content ?? activeConversation.title;
-    const reply = buildAgentReply(prompt, activeConversation);
+    if (!prevUser) {
+      onToast('Não há mensagem do usuário anterior para refazer.', 'info');
+      return;
+    }
     try {
-      const updated = await rigApi.updateMessage(activeConversation.id, message.id, {
-        content: reply.content,
-        tasks: reply.tasks,
-        plan: reply.plan,
-        plan_status: reply.plan ? 'pending' : null,
-      });
-      setMessages((prev) => prev.map((m) => (m.id === message.id ? updated : m)));
-      onToast('Resposta refeita.', 'info');
+      await rigApi.deleteMessage(activeConversation.id, message.id);
+      await handleSendMessage(prevUser.content);
     } catch (err) {
       onToast(
         err instanceof Error ? err.message : 'Erro ao refazer resposta.',
@@ -638,31 +534,18 @@ export function WorkbenchPage({
     }
   }
 
-  async function handleApprovePlan(message: Message, items: EditPlanItem[]) {
+  async function handleApprovePlan(message: Message) {
     if (!activeConversation) return;
     try {
-      const updatedMsg = await rigApi.updateMessage(activeConversation.id, message.id, {
-        plan_status: 'approved',
-      });
-      setMessages((prev) => prev.map((m) => (m.id === message.id ? updatedMsg : m)));
-
-      await Promise.all(
-        items.map((item) =>
-          rigApi.createQueueJob({
-            conversation_id: activeConversation.id,
-            engine: activeEngine,
-            title: item.title,
-            params: {
-              ...(item.start ? { start: item.start } : {}),
-              ...(item.end ? { end: item.end } : {}),
-              ...(item.format ? { format: item.format } : {}),
-              ...(item.notes ? { notes: item.notes } : {}),
-            },
-          })
-        )
+      const result = await rigApi.approvePlan(activeConversation.id, message.id);
+      setMessages((prev) =>
+        prev.map((m) => (m.id === message.id ? result.message : m))
       );
       await loadQueue();
-      onToast(`${items.length} item(s) enviado(s) para a fila de exportação.`, 'success');
+      onToast(
+        `${result.jobs.length} item(s) aprovado(s) e iniciado(s) na fila FFmpeg.`,
+        'success'
+      );
     } catch (err) {
       onToast(
         err instanceof Error ? err.message : 'Erro ao aprovar plano.',
@@ -748,6 +631,23 @@ export function WorkbenchPage({
     }
   }
 
+  async function handleRetryJob(jobId: string) {
+    try {
+      await rigApi.updateQueueJob(jobId, {
+        status: 'queued',
+        progress: 0,
+        error_message: null,
+      });
+      await loadQueue();
+      onToast('Job reenviado para a fila FFmpeg.', 'info');
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Erro ao reenviar job.',
+        'error'
+      );
+    }
+  }
+
   async function handleDeleteJob(jobId: string) {
     try {
       await rigApi.deleteQueueJob(jobId);
@@ -767,7 +667,6 @@ export function WorkbenchPage({
         onClose={onCloseDrawers}
       />
 
-      {/* Left Sidebar (strict mode libraries collapsed by default + conversations) */}
       <MobileDrawer side="left" open={leftDrawerOpen} onClose={onCloseDrawers}>
         <Sidebar
           activeEngine={activeEngine}
@@ -788,7 +687,6 @@ export function WorkbenchPage({
         />
       </MobileDrawer>
 
-      {/* Center Column (Pure Full-Height Chat) */}
       <ChatWorkspace
         activeEngine={activeEngine}
         engineMeta={engineMeta}
@@ -799,6 +697,7 @@ export function WorkbenchPage({
         selectedModel={selectedModel}
         draftText={draftText}
         sending={sending}
+        streamingTasks={streamingTasks}
         onDraftChange={setDraftText}
         onSendMessage={handleSendMessage}
         onStopGenerating={handleStopGenerating}
@@ -810,13 +709,12 @@ export function WorkbenchPage({
         onUpdateMessageContent={handleUpdateMessageContent}
         onDeleteMessage={handleDeleteMessage}
         onRegenerateMessage={handleRegenerateMessage}
-        onApprovePlan={handleApprovePlan}
+        onApprovePlan={(message) => handleApprovePlan(message)}
         onRevisePlan={handleRevisePlan}
         onUploadAttachment={handleUploadAttachment}
         onToast={onToast}
       />
 
-      {/* Right Panel (Fixed 4-Section Order) */}
       <MobileDrawer side="right" open={rightDrawerOpen} onClose={onCloseDrawers}>
         <RightPanel
           preferences={preferences}
@@ -827,6 +725,7 @@ export function WorkbenchPage({
           onUpdatePreference={handleUpdatePreference}
           onDeletePreference={handleDeletePreference}
           onReviewJob={handleReviewJob}
+          onRetryJob={handleRetryJob}
           onDeleteJob={handleDeleteJob}
           onSelectPreview={setPreviewMedia}
           onOpenLibraryModal={() => {
@@ -839,7 +738,6 @@ export function WorkbenchPage({
         />
       </MobileDrawer>
 
-      {/* Library Pop-up Modal (+ mais / Upload / Preview / @handle insert) */}
       <LibraryModal
         open={libraryModalOpen}
         initialCategory={libraryModalCategory}

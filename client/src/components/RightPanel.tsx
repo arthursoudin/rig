@@ -27,6 +27,7 @@ interface RightPanelProps {
   onUpdatePreference: (id: string, value: string) => Promise<void>;
   onDeletePreference: (id: string) => Promise<void>;
   onReviewJob: (jobId: string, reviewStatus: 'approved' | 'needs_revision') => Promise<void>;
+  onRetryJob: (jobId: string) => Promise<void>;
   onDeleteJob: (jobId: string) => Promise<void>;
   onSelectPreview: (media: PreviewMedia) => void;
   onOpenLibraryModal: () => void;
@@ -50,6 +51,7 @@ export function RightPanel({
   onUpdatePreference,
   onDeletePreference,
   onReviewJob,
+  onRetryJob,
   onDeleteJob,
   onSelectPreview,
   onOpenLibraryModal,
@@ -388,7 +390,7 @@ export function RightPanel({
 
           {queueItems.length === 0 ? (
             <div className="text-[11px] text-mut py-2">
-              Fila vazia. O worker FFmpeg em segundo plano será conectado na Fase 3.
+              Fila vazia. Aprove um plano no chat para renderizar com FFmpeg em segundo plano.
             </div>
           ) : (
             <div className="space-y-2">
@@ -431,10 +433,53 @@ export function RightPanel({
                         }}
                       />
                     </div>
-                    <div className="flex items-center justify-between font-mono-tech text-[9px] text-mut">
+                    <div className="flex items-center justify-between gap-2 font-mono-tech text-[9px] text-mut">
                       <span>{job.progress}%</span>
-                      <span>{job.status === 'queued' ? 'Aguardando worker (Fase 3)' : job.output_path ?? '—'}</span>
+                      <span className="truncate">
+                        {job.status === 'queued'
+                          ? 'Aguardando vez na fila...'
+                          : job.status === 'processing'
+                            ? 'FFmpeg processando...'
+                            : job.output_path ?? '—'}
+                      </span>
                     </div>
+
+                    {job.status === 'failed' && job.error_message && (
+                      <div
+                        className="text-[10px] font-mono-tech leading-snug break-words"
+                        style={{ color: 'var(--status-err)' }}
+                      >
+                        {job.error_message}
+                      </div>
+                    )}
+
+                    {(job.status === 'failed' || job.status === 'cancelled') && (
+                      <button
+                        type="button"
+                        onClick={() => void onRetryJob(job.id)}
+                        className="btn-tactile w-full !py-1 text-[10px] font-mono-tech"
+                      >
+                        <RotateCcw size={11} />
+                        <span>Tentar novamente</span>
+                      </button>
+                    )}
+
+                    {job.status === 'completed' && job.output_url && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSelectPreview({
+                            title: job.title,
+                            url: job.output_url!,
+                            subtitle: `Exportação FFmpeg (${String(job.params.format ?? '9:16')})`,
+                          })
+                        }
+                        className="btn-accent w-full !py-1 text-[10px] font-mono-tech"
+                      >
+                        <Film size={11} />
+                        <span>Reproduzir exportação</span>
+                      </button>
+                    )}
                   </div>
                 );
               })}

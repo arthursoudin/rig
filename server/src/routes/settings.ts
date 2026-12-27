@@ -1,18 +1,17 @@
-import type Database from 'better-sqlite3';
 import { Router } from 'express';
 import { z } from 'zod';
-import { DEFAULT_SETTINGS } from '../db/schema.js';
+import {
+  mergeSecret,
+  readRawSettings,
+  toPublicSettings,
+} from '../services/settingsStore.js';
 import {
   ACCENT_IDS,
   ENGINE_IDS,
   THEME_IDS,
-  type ByoaProviderSetting,
   type RigSettings,
-  type TelegramSetting,
 } from '../types.js';
-import { safeJsonParse, type RouteDeps } from './context.js';
-
-const MASK_PREFIX = '••••';
+import type { RouteDeps } from './context.js';
 
 const providerPatchSchema = z
   .object({
@@ -78,104 +77,6 @@ const patchSettingsSchema = z.object({
     })
     .optional(),
 });
-
-function isMaskedValue(val: string | undefined): boolean {
-  if (!val) return false;
-  return val.startsWith(MASK_PREFIX) || val.startsWith('***');
-}
-
-function maskSecret(raw: string): string {
-  if (!raw) return '';
-  if (raw.length <= 8) return `${MASK_PREFIX}${raw.slice(-2)}`;
-  return `${MASK_PREFIX}${raw.slice(-4)}`;
-}
-
-function readRawSettings(db: Database.Database): RigSettings {
-  const rows = db.prepare(`SELECT key, value FROM settings`).all() as Array<{
-    key: string;
-    value: string;
-  }>;
-
-  const map = new Map<string, string>();
-  for (const row of rows) {
-    map.set(row.key, row.value);
-  }
-
-  const storedProviders = safeJsonParse<Partial<RigSettings['byoa_providers']>>(
-    map.get('byoa_providers'),
-    {}
-  );
-  const storedTelegram = safeJsonParse<Partial<TelegramSetting>>(map.get('telegram'), {});
-  const storedConnectors = safeJsonParse<Partial<RigSettings['connectors']>>(
-    map.get('connectors'),
-    {}
-  );
-
-  return {
-    theme: safeJsonParse(map.get('theme'), DEFAULT_SETTINGS.theme),
-    accent: safeJsonParse(map.get('accent'), DEFAULT_SETTINGS.accent),
-    active_engine: safeJsonParse(map.get('active_engine'), DEFAULT_SETTINGS.active_engine),
-    default_model: safeJsonParse(map.get('default_model'), DEFAULT_SETTINGS.default_model),
-    byoa_providers: {
-      anthropic: { ...DEFAULT_SETTINGS.byoa_providers.anthropic, ...storedProviders.anthropic },
-      gemini: { ...DEFAULT_SETTINGS.byoa_providers.gemini, ...storedProviders.gemini },
-      openai: { ...DEFAULT_SETTINGS.byoa_providers.openai, ...storedProviders.openai },
-      ollama: { ...DEFAULT_SETTINGS.byoa_providers.ollama, ...storedProviders.ollama },
-    },
-    subagents: safeJsonParse(map.get('subagents'), DEFAULT_SETTINGS.subagents),
-    telegram: { ...DEFAULT_SETTINGS.telegram, ...storedTelegram },
-    connectors: {
-      googleDrive: {
-        ...DEFAULT_SETTINGS.connectors.googleDrive,
-        ...storedConnectors.googleDrive,
-      },
-      youtube: {
-        ...DEFAULT_SETTINGS.connectors.youtube,
-        ...storedConnectors.youtube,
-      },
-      watchFolder: {
-        ...DEFAULT_SETTINGS.connectors.watchFolder,
-        ...storedConnectors.watchFolder,
-      },
-      webhookUrl:
-        typeof storedConnectors.webhookUrl === 'string'
-          ? storedConnectors.webhookUrl
-          : DEFAULT_SETTINGS.connectors.webhookUrl,
-    },
-  };
-}
-
-function maskProvider(p: ByoaProviderSetting): ByoaProviderSetting {
-  return {
-    ...p,
-    apiKey: p.apiKey ? maskSecret(p.apiKey) : '',
-    configured: Boolean(p.apiKey),
-  };
-}
-
-function toPublicSettings(raw: RigSettings): RigSettings {
-  return {
-    ...raw,
-    byoa_providers: {
-      anthropic: maskProvider(raw.byoa_providers.anthropic),
-      gemini: maskProvider(raw.byoa_providers.gemini),
-      openai: maskProvider(raw.byoa_providers.openai),
-      ollama: maskProvider(raw.byoa_providers.ollama),
-    },
-    telegram: {
-      ...raw.telegram,
-      botToken: raw.telegram.botToken ? maskSecret(raw.telegram.botToken) : '',
-      configured: Boolean(raw.telegram.botToken),
-    },
-  };
-}
-
-function mergeSecret(existing: string, incoming: string | undefined): string {
-  if (incoming === undefined || isMaskedValue(incoming)) {
-    return existing;
-  }
-  return incoming;
-}
 
 export function createSettingsRouter(deps: RouteDeps): Router {
   const router = Router();

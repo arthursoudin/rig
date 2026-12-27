@@ -155,6 +155,7 @@ export function createQueueRouter(deps: RouteDeps): Router {
       const row = deps.db.prepare(`SELECT * FROM render_queue WHERE id = ?`).get(id) as QueueRow;
       const job = mapQueueRow(row);
       deps.events.emit('queue:updated', { action: 'created', job });
+      deps.queueWorker?.wake();
       res.status(201).json(job);
     } catch (err) {
       next(err);
@@ -189,7 +190,9 @@ export function createQueueRouter(deps: RouteDeps): Router {
           ? parsed.progress
           : nextStatus === 'completed'
             ? 100
-            : existing.progress;
+            : nextStatus === 'queued'
+              ? 0
+              : existing.progress;
       const existingParams = safeJsonParse<Record<string, unknown>>(existing.params_json, {});
       const nextParams = parsed.params ? { ...existingParams, ...parsed.params } : existingParams;
       const now = new Date().toISOString();
@@ -212,6 +215,12 @@ export function createQueueRouter(deps: RouteDeps): Router {
           existing.id
         );
 
+      if (nextStatus === 'cancelled') {
+        deps.queueWorker?.cancelJob(existing.id);
+      } else if (nextStatus === 'queued') {
+        deps.queueWorker?.wake();
+      }
+
       const updated = deps.db
         .prepare(`SELECT * FROM render_queue WHERE id = ?`)
         .get(existing.id) as QueueRow;
@@ -224,6 +233,7 @@ export function createQueueRouter(deps: RouteDeps): Router {
   });
 
   router.delete('/:id', (req, res) => {
+    deps.queueWorker?.cancelJob(req.params.id);
     const info = deps.db.prepare(`DELETE FROM render_queue WHERE id = ?`).run(req.params.id);
     if (info.changes === 0) {
       res.status(404).json({ error: 'Job da fila não encontrado.' });

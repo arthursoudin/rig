@@ -8,8 +8,8 @@ Consulte a especificação completa em [docs/CONTEXTO_RIG.md](docs/CONTEXTO_RIG.
 
 - [x] **Fase 1 — Base + SQLite + API:** Monorepo (`server/` + `client/`), schema SQLite (`data/rig.sqlite`), API REST completa, isolamento estrito entre **Modo Editor** e **Modo Criador**, upload multipart real para `storage/`, streaming HTTP `Range` (`206`), SSE (`/api/events`) e servidor escutando em `0.0.0.0:4080`.
 - [x] **Fase 2 — Frontend RIG completo:** Workbench (3 colunas + mobile drawers), Bibliotecas isoladas recolhidas (máx. 5 + modal `@`), Chat puro (`@`, `/`, tarefas inline, plano de aprovação, microbotões), Painel Direito em ordem fixa, Fluxos, Automações e Agentes & Motor conectados 100% à API real + SSE.
-- [ ] **Fase 3 — Motor de Vídeo + BYOA + Sub-agentes:** Conector BYOA, orquestrador com ferramentas de vídeo, worker FFmpeg + Whisper e aprovação de plano.
-- [ ] **Fase 4 — Fluxos + Bot do Telegram + QR Mobile:** Execução via `/`, controle remoto via Telegram e pareamento por QR Code na rede local.
+- [x] **Fase 3 — Motor de Vídeo + BYOA + Sub-agentes:** Conector BYOA real (`OpenAI`, `Anthropic`, `Gemini`, `Ollama/Local`), 6 ferramentas de vídeo executáveis, orquestrador com streaming SSE (`agent:stream`), trava de Plano antes de Renderizar, transcrição Whisper (`whisper-cli` / Python / API OpenAI) e worker real de fila em lote com FFmpeg (`9:16` / `16:9` / `1:1`, detecção de silêncio e player MP4).
+- [ ] **Fase 4 — Fluxos + Bot do Telegram + QR Mobile:** Execução avançada via `/`, controle remoto via Telegram e pareamento por QR Code na rede local.
 
 ## Estrutura do Monorepo
 

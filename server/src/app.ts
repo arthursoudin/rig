@@ -5,6 +5,9 @@ import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import { ZodError } from 'zod';
+import { AgentOrchestrator } from './agents/orchestrator.js';
+import type { RenderQueueWorker } from './media/queueWorker.js';
+import { createAgentsRouter } from './routes/agents.js';
 import { createConversationsRouter } from './routes/conversations.js';
 import { createHealthRouter } from './routes/health.js';
 import { createLibraryRouter } from './routes/library.js';
@@ -21,21 +24,31 @@ export interface CreateAppOptions {
   port: number;
   clientDistDir?: string;
   events?: EventBus;
+  queueWorker?: RenderQueueWorker;
 }
 
 export interface CreatedApp {
   app: express.Express;
   events: EventBus;
+  orchestrator: AgentOrchestrator;
 }
 
 export function createApp(options: CreateAppOptions): CreatedApp {
   const events = options.events ?? new EventBus();
+  const orchestrator = new AgentOrchestrator({
+    db: options.db,
+    storageDir: options.storageDir,
+    events,
+    queueWorker: options.queueWorker,
+  });
   const deps = {
     db: options.db,
     storageDir: options.storageDir,
     events,
     host: options.host,
     port: options.port,
+    orchestrator,
+    queueWorker: options.queueWorker,
   };
 
   const app = express();
@@ -56,6 +69,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   );
 
   app.use('/api', createHealthRouter(deps));
+  app.use('/api/agents', createAgentsRouter(deps));
   app.use('/api/conversations', createConversationsRouter(deps));
   app.use('/api/library', createLibraryRouter(deps));
   app.use('/api/preferences', createPreferencesRouter(deps));
@@ -124,5 +138,5 @@ export function createApp(options: CreateAppOptions): CreatedApp {
     });
   });
 
-  return { app, events };
+  return { app, events, orchestrator };
 }

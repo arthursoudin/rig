@@ -416,5 +416,64 @@ export function createConversationsRouter(deps: RouteDeps): Router {
     res.json({ ok: true, id: req.params.messageId });
   });
 
+  router.post('/:id/chat', async (req, res, next) => {
+    try {
+      const parsed = z
+        .object({
+          content: z.string().trim().min(1).max(8000),
+          model: z.string().trim().max(160).optional(),
+        })
+        .parse(req.body);
+
+      const result = await deps.orchestrator.runChat({
+        conversationId: req.params.id,
+        content: parsed.content,
+        model: parsed.model,
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      if (err instanceof Error && err.message === 'CONVERSATION_NOT_FOUND') {
+        res.status(404).json({ error: 'Conversa não encontrada.' });
+        return;
+      }
+      if ((err as Error)?.name === 'AbortError') {
+        res.status(499).json({ error: 'Execução interrompida pelo usuário.' });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.post('/:id/abort', (req, res) => {
+    const aborted = deps.orchestrator.abort(req.params.id);
+    res.json({ ok: true, aborted });
+  });
+
+  router.post('/:id/messages/:messageId/approve-plan', (req, res, next) => {
+    try {
+      const result = deps.orchestrator.approvePlan({
+        conversationId: req.params.id,
+        messageId: req.params.messageId,
+      });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof Error) {
+        if (err.message === 'CONVERSATION_NOT_FOUND') {
+          res.status(404).json({ error: 'Conversa não encontrada.' });
+          return;
+        }
+        if (err.message === 'MESSAGE_NOT_FOUND') {
+          res.status(404).json({ error: 'Mensagem não encontrada.' });
+          return;
+        }
+        if (err.message === 'PLAN_EMPTY') {
+          res.status(400).json({ error: 'Este plano não contém itens para renderizar.' });
+          return;
+        }
+      }
+      next(err);
+    }
+  });
+
   return router;
 }

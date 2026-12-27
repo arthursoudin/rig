@@ -38,6 +38,7 @@ interface ChatWorkspaceProps {
   selectedModel: string;
   draftText: string;
   sending: boolean;
+  streamingTasks?: MessageTask[] | null;
   onDraftChange: (text: string) => void;
   onSendMessage: (content: string) => Promise<void>;
   onStopGenerating: () => void;
@@ -126,6 +127,7 @@ export function ChatWorkspace({
   selectedModel,
   draftText,
   sending,
+  streamingTasks,
   onDraftChange,
   onSendMessage,
   onStopGenerating,
@@ -708,6 +710,58 @@ export function ChatWorkspace({
               </article>
             );
           })
+        )}
+        {sending && (
+          <article className="flex flex-col gap-1.5 max-w-3xl mr-auto items-start w-full">
+            <div className="flex items-center gap-2 px-0.5">
+              <span className="font-mono-tech text-[10px] uppercase font-semibold tracking-wider text-sec">
+                Agente
+              </span>
+              <span className="font-mono-tech text-[10px] text-accent">
+                executando...
+              </span>
+            </div>
+            <div className="rounded-[6px] border border-subtle bg-panel px-3.5 py-2.5 w-full space-y-2">
+              {streamingTasks && streamingTasks.length > 0 ? (
+                <div className="rounded-[5px] border border-subtle bg-base/70 p-2.5 space-y-1.5">
+                  <div className="font-mono-tech text-[10px] uppercase text-mut">
+                    Sub-agentes em execução
+                  </div>
+                  {streamingTasks.map((task) => (
+                    <div
+                      key={task.id}
+                      className="flex items-center justify-between gap-2 text-xs font-mono-tech"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <TaskStatusGlyph status={task.status} />
+                        <span
+                          className={
+                            task.status === 'completed'
+                              ? 'text-main truncate'
+                              : task.status === 'running'
+                                ? 'text-accent truncate'
+                                : 'text-sec truncate'
+                          }
+                        >
+                          {task.label}
+                        </span>
+                      </div>
+                      {task.detail && (
+                        <span className="text-[10px] text-mut shrink-0">
+                          {task.detail}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 text-xs font-mono-tech text-sec">
+                  <span className="w-2 h-2 rounded-full bg-accent pulse-dot" />
+                  <span>Orquestrando ferramentas e sub-agentes...</span>
+                </div>
+              )}
+            </div>
+          </article>
         )}
         <div ref={feedEndRef} />
       </div>
