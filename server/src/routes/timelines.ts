@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
+import { resolveSafeStoragePath } from '../config.js';
+import { parseTimecodeToSeconds } from '../media/ffmpeg.js';
+import { buildFcpxml, buildOtio, type TimelineExportClip } from '../media/timelineExport.js';
 import { ENGINE_IDS, type EngineId, type TimelineRecord } from '../types.js';
 import { safeJsonParse, type RouteDeps } from './context.js';
 
@@ -114,6 +118,83 @@ export function createTimelinesRouter(deps: RouteDeps): Router {
     } catch (err) {
       next(err);
     }
+  });
+
+  router.get('/:id/export', (req, res) => {
+    const row = deps.db
+      .prepare(`SELECT * FROM timelines WHERE id = ?`)
+      .get(req.params.id) as TimelineRow | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'Timeline não encontrada.' });
+      return;
+    }
+
+    const fmt = req.query.format === 'otio' ? 'otio' : 'fcpxml';
+    const data = safeJsonParse<Record<string, unknown>>(row.data_json, {});
+    const rawClips = Array.isArray(data.clips)
+      ? data.clips
+      : Array.isArray((data.tracks as { video?: unknown[] } | undefined)?.video)
+        ? (data.tracks as { video: unknown[] }).video
+        : [];
+
+    const clips: TimelineExportClip[] = rawClips
+      .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+      .map((c, idx) => {
+        const rawSrc =
+          typeof c.sourcePath === 'string'
+            ? c.sourcePath
+            : typeof c.input_path === 'string'
+              ? c.input_path
+              : typeof c.file_path === 'string'
+                ? c.file_path
+                : '';
+        const safeFull = rawSrc ? resolveSafeStoragePath(deps.storageDir, rawSrc) : null;
+        const startSec =
+          parseTimecodeToSeconds((c.startSec ?? c.start) as string | number | undefined) ?? 0;
+        const endRaw = parseTimecodeToSeconds((c.endSec ?? c.end) as string | number | undefined);
+        const durSec =
+          typeof c.durationSec === 'number' && Number.isFinite(c.durationSec)
+            ? c.durationSec
+            : undefined;
+        const endSec = endRaw !== undefined && endRaw > startSec ? endRaw : startSec + (durSec ?? 5);
+        return {
+          title: typeof c.title === 'string' && c.title.trim() ? c.title.trim() : `Clip ${idx + 1}`,
+          sourcePath: safeFull ?? path.join(deps.storageDir, 'uploads', rawSrc || `clip_${idx + 1}.mp4`),
+          startSec,
+          endSec,
+          durationSec: Math.max(durSec ?? 0, endSec),
+          notes: typeof c.notes === 'string' ? c.notes : undefined,
+        };
+      });
+
+    if (clips.length === 0) {
+      clips.push({
+        title: row.title,
+        sourcePath: path.join(deps.storageDir, 'uploads', 'placeholder.mp4'),
+        startSec: 0,
+        endSec: 5,
+        durationSec: 5,
+      });
+    }
+
+    const safeName =
+      row.title
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .slice(0, 40) || 'rig_timeline';
+
+    if (fmt === 'otio') {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}-v${row.version}.otio"`);
+      res.send(buildOtio({ title: row.title, clips }));
+      return;
+    }
+
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}-v${row.version}.fcpxml"`);
+    res.send(buildFcpxml({ title: row.title, clips }));
   });
 
   router.post('/:id/restore', (req, res, next) => {

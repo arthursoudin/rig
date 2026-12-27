@@ -32,12 +32,19 @@ Consulte a especificação completa em [docs/CONTEXTO_RIG.md](docs/CONTEXTO_RIG.
   - **Câmera Cinematográfica Real (FFmpeg):** `static`, `dolly_in` (`zoompan`), `pan_left`, `pan_right` e `handheld` com `setsar=1`.
   - **Ingredientes & Gerador de Design (`flowStudio.ts` / `POST /api/library/flow-asset`):** Gera `storyboard_frame`, `ingredient`, `title_card` e `moodboard` (usa Gemini image API quando configurado ou **SVG editorial anti-slop local** com 0 tokens).
   - **Último Frame & SceneBuilder:** `POST /api/queue/:id/capture-frame` salva o frame final como `@ingrediente`, `POST /api/queue/stitch` costura múltiplos clipes concluídos (`cut` ou `fade` 0.2s) em um master único e **Automações & Bots > Hub MCP** traz o preset rápido **Google Flow MCP**.
+- [x] **Pro-Bridge & HUD Simples/Pro (Linha de Montagem Profissional):**
+  - **HUD Simples / Pro no Topo:** Começa limpo no modo **Simples** (4 chaves em português claro no plano + `Cortar pelo Texto` + `Exportar FCPXML`) e libera todos os controles avançados (SceneBuilder, Flow, Economia de Tokens, FPS, Look/Motion) no modo **Pro**.
+  - **Exportação Editável (FCPXML 1.10 & OpenTimelineIO):** Exporte o corte base direto para **DaVinci Resolve**, **Premiere Pro** ou **Final Cut** (`GET /api/queue/export-timeline`, `GET /api/timelines/:id/export` e `POST /api/transcripts/:id/apply-cuts`).
+  - **Cortar pelo Texto + Detector de Bad Takes/Muletas:** Modal clicável para riscar trechos, marcar retakes/muletas PT-BR/EN em 1 clique e renderizar ou baixar FCPXML (funciona com Whisper ou em modo offline por VAD de áudio com 0 tokens).
+  - **Auto-Reframe, Contact Sheet 3×2 & Voz de Estúdio:** Detecção horizontal de foco (`visionEngine.ts` / Pillow YCbCr + movimento) para `16:9` → `9:16`, grade 3×2 multimodal (`inspect_video_frames`), limpeza de voz (`highpass` + `afftdn` + compressor antes do `loudnorm`), **Overlays PNG comerciais 2×** (`commercialOverlay.ts` com fallback `.ass`) e busca/importação de **B-Roll** (biblioteca local ou API Pexels opcional).
+  - **Zero Atrito & Higiene:** `LICENSE` MIT, `Dockerfile` + `docker-compose.yml`, script de diagnóstico `npm run setup` (`scripts/setup.mjs`) e limpeza automática (GC) de frames temporários `storage/assets/live-*`.
 
 ## Estrutura do Monorepo
 
 ```text
 rig/
 ├── docs/           # Especificação (CONTEXTO_RIG.md) e referências visuais (refs/)
+├── scripts/        # setup.mjs (Setup Doctor local)
 ├── data/           # Banco SQLite persistente (rig.sqlite)
 ├── storage/        # uploads/, clips/, exports/, assets/
 ├── server/         # API Express + SQLite + SSE + MCP (porta padrão 4080, host 0.0.0.0)
@@ -46,22 +53,24 @@ rig/
 
 ## Como Rodar Localmente (PC + Celular na mesma rede)
 
-### Pré-requisitos
-- Node.js `>= 20` (recomendado Node 22 LTS)
-- npm `>= 10`
-- `ffmpeg` / `ffprobe` (com `libass` para motion graphics e legendas animadas)
-
-### Instalação e Build
+### Opção 1 — Docker (1 comando, tudo incluso)
 
 ```bash
-npm install
-npm run build
+docker compose up --build
 ```
 
-### Rodar em Modo Produção (Servidor único em `0.0.0.0:4080`)
+### Opção 2 — Instalação Local
+
+#### Pré-requisitos e Diagnóstico
+- Node.js `>= 20` (recomendado Node 22 LTS)
+- `ffmpeg` / `ffprobe` (com `libass` e `afftdn` para legendas e Voz de Estúdio)
+- Opcional: `python3` + `python3-pil` (Auto-Reframe & Overlays PNG comerciais 2×)
 
 ```bash
-npm start
+npm run setup     # verifica Node, FFmpeg, Pillow, CLIs e cria pastas
+npm install
+npm run build
+npm start         # API + UI em http://0.0.0.0:4080
 ```
 
 O servidor exibe os endereços locais e da rede LAN (ex.: `http://192.168.x.x:4080`) para acessar do PC e do celular na mesma rede.
@@ -87,11 +96,12 @@ npm test
 | :--- | :--- |
 | Saúde & Sistema | `GET /api/health`, `GET /api/system/status`, `GET /api/system/qr`, `GET /api/events` (SSE) |
 | Conversas & Mensagens | `GET/POST /api/conversations`, `GET/PATCH/DELETE /api/conversations/:id`, `POST /api/conversations/:id/chat`, `POST /api/conversations/:id/abort`, `POST /api/conversations/:id/messages/:messageId/approve-plan` |
-| Biblioteca & Upload | `GET/POST /api/library`, `POST /api/library/upload` (`multipart/form-data`), `POST /api/library/seed-skills`, `POST /api/library/learn-video`, `POST /api/library/forge-skill`, `POST /api/library/flow-asset`, `GET/PATCH/DELETE /api/library/:id`, `GET /api/library/:id/file` (com `Range`) |
+| Biblioteca, Flow & B-Roll | `GET/POST /api/library`, `POST /api/library/upload`, `POST /api/library/seed-skills`, `POST /api/library/learn-video`, `POST /api/library/forge-skill`, `POST /api/library/flow-asset`, `POST /api/library/broll-search`, `POST /api/library/broll-import`, `GET/PATCH/DELETE /api/library/:id`, `GET /api/library/:id/file` (com `Range`) |
+| Transcrição & Cortes | `GET /api/transcripts`, `POST /api/transcripts/generate`, `POST /api/transcripts/:id/apply-cuts` |
 | Preferências & Memória | `GET/PUT /api/preferences`, `PATCH/DELETE /api/preferences/:id`, `GET/POST /api/memories`, `PATCH/DELETE /api/memories/:id` |
-| Timelines (EDL) | `GET/POST /api/timelines`, `POST /api/timelines/:id/restore` |
+| Timelines (EDL/FCPXML) | `GET/POST /api/timelines`, `GET /api/timelines/:id/export?format=fcpxml\|otio`, `POST /api/timelines/:id/restore` |
 | Fluxos | `GET/POST /api/workflows`, `POST /api/workflows/:id/run`, `POST /api/workflows/from-conversation/:conversationId`, `GET/PATCH/DELETE /api/workflows/:id` |
-| Fila de Renderização | `GET/POST /api/queue`, `POST /api/queue/stitch`, `POST /api/queue/:id/capture-frame`, `GET/PATCH/DELETE /api/queue/:id` |
+| Fila de Renderização | `GET/POST /api/queue`, `GET /api/queue/export-timeline?format=fcpxml\|otio`, `POST /api/queue/stitch`, `POST /api/queue/:id/capture-frame`, `GET/PATCH/DELETE /api/queue/:id` |
 | MCP & Integrações | `POST /api/mcp` (JSON-RPC 2.0), `GET /api/integrations/mcp/config`, `POST /api/integrations/mcp/discover`, `GET /api/integrations/telegram/status`, `POST /api/integrations/telegram/test`, `POST /api/integrations/webhook/test` |
 | Configurações | `GET/PATCH /api/settings` |
 

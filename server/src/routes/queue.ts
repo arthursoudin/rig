@@ -4,7 +4,13 @@ import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
 import { resolveSafeStoragePath } from '../config.js';
-import { extractLastFrame, generateThumbnail, stitchClips } from '../media/ffmpeg.js';
+import {
+  extractLastFrame,
+  generateThumbnail,
+  parseTimecodeToSeconds,
+  stitchClips,
+} from '../media/ffmpeg.js';
+import { buildFcpxml, buildOtio, type TimelineExportClip } from '../media/timelineExport.js';
 import {
   ENGINE_IDS,
   type EngineId,
@@ -189,6 +195,92 @@ export function createQueueRouter(deps: RouteDeps): Router {
       deps.events.emit('queue:updated', { action: 'created', job });
       deps.queueWorker?.wake();
       res.status(201).json(job);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Register /export-timeline BEFORE /:id routes so Express does not treat it as a job ID
+  router.get('/export-timeline', (req, res, next) => {
+    try {
+      const engine = engineSchema.parse(req.query.engine ?? 'editor');
+      const format = req.query.format === 'otio' ? 'otio' : 'fcpxml';
+      const jobIdsRaw = typeof req.query.jobIds === 'string' ? req.query.jobIds.trim() : '';
+      const jobIds = jobIdsRaw
+        ? jobIdsRaw.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+
+      let rows: QueueRow[];
+      if (jobIds.length > 0) {
+        rows = jobIds
+          .map(
+            (id) =>
+              deps.db
+                .prepare(`SELECT * FROM render_queue WHERE id = ? AND engine = ?`)
+                .get(id, engine) as QueueRow | undefined
+          )
+          .filter((r): r is QueueRow => Boolean(r));
+      } else {
+        rows = deps.db
+          .prepare(
+            `SELECT * FROM render_queue WHERE engine = ? AND status IN ('completed', 'queued', 'processing')
+             ORDER BY created_at ASC`
+          )
+          .all(engine) as QueueRow[];
+      }
+
+      if (rows.length === 0) {
+        res.status(404).json({ error: 'Nenhum clipe disponível para exportar a timeline.' });
+        return;
+      }
+
+      const clips: TimelineExportClip[] = rows.map((row) => {
+        const params = safeJsonParse<Record<string, unknown>>(row.params_json, {});
+        const preferredRel = row.input_path || row.output_path || '';
+        const safeFull = preferredRel
+          ? resolveSafeStoragePath(deps.storageDir, preferredRel)
+          : null;
+        const startSec =
+          row.input_path
+            ? (parseTimecodeToSeconds(params.start as string | number | undefined) ?? 0)
+            : 0;
+        const endRaw =
+          row.input_path
+            ? parseTimecodeToSeconds(params.end as string | number | undefined)
+            : undefined;
+        const durSec =
+          typeof params.durationSec === 'number' && Number.isFinite(params.durationSec)
+            ? params.durationSec
+            : undefined;
+        const endSec =
+          endRaw !== undefined && endRaw > startSec ? endRaw : startSec + (durSec ?? 5);
+        const fmtRaw = params.format;
+        const clipFmt: '9:16' | '16:9' | '1:1' =
+          fmtRaw === '16:9' || fmtRaw === '1:1' ? fmtRaw : '9:16';
+
+        return {
+          title: row.title,
+          sourcePath: safeFull ?? path.join(deps.storageDir, 'uploads', `${row.id}.mp4`),
+          startSec,
+          endSec,
+          durationSec: Math.max(durSec ?? 0, endSec),
+          notes: typeof params.notes === 'string' ? params.notes : undefined,
+          format: clipFmt,
+        };
+      });
+
+      const title = `RIG ${engine === 'editor' ? 'Editor' : 'Creator'} Timeline`;
+      const baseName = `rig_${engine}_timeline`;
+      if (format === 'otio') {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${baseName}.otio"`);
+        res.send(buildOtio({ title, format: clips[0]?.format ?? '9:16', clips }));
+        return;
+      }
+
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${baseName}.fcpxml"`);
+      res.send(buildFcpxml({ title, format: clips[0]?.format ?? '9:16', clips }));
     } catch (err) {
       next(err);
     }

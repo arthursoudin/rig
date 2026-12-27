@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { resolveSafeStoragePath } from '../config.js';
+import { searchBroll } from '../media/broll.js';
 import {
   detectSilences,
   extractFrames,
@@ -20,7 +21,9 @@ import {
   parseLearnedStylePreset,
   preferencesToPreset,
 } from '../media/styleAnalyzer.js';
+import { buildFcpxml, buildOtio } from '../media/timelineExport.js';
 import { generateTtsAudio } from '../media/tts.js';
+import { detectSubjectAnchorX, generateContactSheet } from '../media/visionEngine.js';
 import { transcribeAudio, type WhisperTranscriptSegment } from '../media/whisper.js';
 import type { EventBus } from '../services/events.js';
 import { readRawSettings } from '../services/settingsStore.js';
@@ -232,6 +235,44 @@ export const RIG_TOOL_DEFINITIONS: ReadonlyArray<RigToolDefinition> = [
         aspect: { type: 'string', description: '9:16 | 16:9 | 1:1' },
       },
       required: ['kind', 'prompt'],
+    },
+  },
+  {
+    name: 'inspect_video_frames',
+    description:
+      'Gera contact sheet 3x2 (baixo custo) e detecta o foco horizontal (auto-reframe) para vídeos 16:9 -> 9:16.',
+    parameters: {
+      type: 'object',
+      properties: {
+        file_id: { type: 'string', description: 'ID ou @handle do vídeo.' },
+      },
+      required: ['file_id'],
+    },
+  },
+  {
+    name: 'export_editable_timeline',
+    description:
+      'Exporta os clipes da fila como timeline editável FCPXML 1.10 (DaVinci/Premiere/FCP) ou OpenTimelineIO (.otio).',
+    parameters: {
+      type: 'object',
+      properties: {
+        format: { type: 'string', description: 'fcpxml | otio' },
+        job_ids: { type: 'array', description: 'IDs opcionais de jobs da fila.' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'search_broll',
+    description:
+      'Busca vídeos de apoio (B-roll) na biblioteca local e, se configurada, na API Pexels.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Termo de busca.' },
+        orientation: { type: 'string', description: 'portrait | landscape | square' },
+      },
+      required: ['query'],
     },
   },
 ];
@@ -956,6 +997,17 @@ export async function executeRigTool(
             entry.cameraMove === 'handheld'
               ? { cameraMove: entry.cameraMove as CameraMove }
               : {}),
+            ...(typeof entry.voiceEnhance === 'boolean'
+              ? { voiceEnhance: entry.voiceEnhance }
+              : {}),
+            ...(typeof entry.autoReframe === 'boolean'
+              ? { autoReframe: entry.autoReframe }
+              : {}),
+            ...(entry.overlayEngine === 'auto' ||
+            entry.overlayEngine === 'ass' ||
+            entry.overlayEngine === 'commercial_png'
+              ? { overlayEngine: entry.overlayEngine }
+              : {}),
             ...(typeof entry.fadeInOut === 'boolean'
               ? { fadeInOut: entry.fadeInOut }
               : {}),
@@ -1359,6 +1411,133 @@ export async function executeRigTool(
         handle: `@${res.item.handle}`,
         file_url: res.fileUrl,
         source: res.source,
+      };
+    }
+
+    case 'inspect_video_frames': {
+      const fileId = typeof args.file_id === 'string' ? args.file_id.trim() : '';
+      const item =
+        resolveLibraryItem(ctx.db, ctx.engine, fileId) ??
+        resolveLatestVideo(ctx.db, ctx.engine);
+      if (!item?.file_path) {
+        return { ok: false, error: 'Vídeo não encontrado na biblioteca para inspeção.' };
+      }
+      const fullPath = resolveSafeStoragePath(ctx.storageDir, item.file_path);
+      if (!fullPath || !fs.existsSync(fullPath)) {
+        return { ok: false, error: 'Arquivo de vídeo ausente no disco.' };
+      }
+      const shortId = item.id.slice(0, 8);
+      const sheetRel = path.posix.join('assets', `sheet-${shortId}-${Date.now()}.jpg`);
+      const sheetFull = path.join(ctx.storageDir, sheetRel);
+      const [sheet, anchor] = await Promise.all([
+        generateContactSheet(fullPath, sheetFull, 3, 2),
+        detectSubjectAnchorX(fullPath),
+      ]);
+      return {
+        ok: true,
+        library_item_id: item.id,
+        handle: `@${item.handle}`,
+        contactSheetUrl: `/storage/${sheetRel}`,
+        frameCount: sheet.frameCount,
+        sizeBytes: sheet.sizeBytes,
+        subjectAnchorX: anchor.anchorX,
+        subjectAnchorY: anchor.anchorY,
+        confidence: anchor.confidence,
+        method: anchor.method,
+      };
+    }
+
+    case 'export_editable_timeline': {
+      const fmt = args.format === 'otio' ? 'otio' : 'fcpxml';
+      const ids = Array.isArray(args.job_ids)
+        ? args.job_ids.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        : [];
+      const rows = (
+        ids.length > 0
+          ? ids
+              .map(
+                (id) =>
+                  ctx.db
+                    .prepare(`SELECT id, title, input_path, output_path, params_json FROM render_queue WHERE id = ? AND engine = ?`)
+                    .get(id, ctx.engine) as
+                    | {
+                        id: string;
+                        title: string;
+                        input_path: string | null;
+                        output_path: string | null;
+                        params_json: string;
+                      }
+                    | undefined
+              )
+              .filter(Boolean)
+          : ctx.db
+              .prepare(
+                `SELECT id, title, input_path, output_path, params_json FROM render_queue
+                 WHERE engine = ? AND status IN ('completed', 'queued', 'processing')
+                 ORDER BY created_at ASC`
+              )
+              .all(ctx.engine)
+      ) as Array<{
+        id: string;
+        title: string;
+        input_path: string | null;
+        output_path: string | null;
+        params_json: string;
+      }>;
+
+      if (rows.length === 0) {
+        return { ok: false, error: 'Nenhum clipe na fila para exportar timeline.' };
+      }
+
+      const clips = rows.map((r) => {
+        const p = safeJson<Record<string, unknown>>(r.params_json, {});
+        const rel = r.input_path || r.output_path || '';
+        const abs = rel ? resolveSafeStoragePath(ctx.storageDir, rel) : null;
+        const dur = typeof p.durationSec === 'number' ? p.durationSec : 5;
+        return {
+          title: r.title,
+          sourcePath: abs ?? path.join(ctx.storageDir, 'uploads', `${r.id}.mp4`),
+          startSec: 0,
+          endSec: Math.max(0.5, dur),
+          durationSec: Math.max(0.5, dur),
+        };
+      });
+
+      const outName = `timeline-${ctx.engine}-${Date.now()}.${fmt}`;
+      const outRel = path.posix.join('exports', outName);
+      const outFull = path.join(ctx.storageDir, outRel);
+      fs.mkdirSync(path.dirname(outFull), { recursive: true });
+      const content =
+        fmt === 'otio'
+          ? buildOtio({ title: `RIG ${ctx.engine}`, clips })
+          : buildFcpxml({ title: `RIG ${ctx.engine}`, clips });
+      fs.writeFileSync(outFull, content, 'utf-8');
+      return {
+        ok: true,
+        format: fmt,
+        clipCount: clips.length,
+        downloadUrl: `/storage/${outRel}`,
+      };
+    }
+
+    case 'search_broll': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      const rawOri = typeof args.orientation === 'string' ? args.orientation : undefined;
+      const orientation =
+        rawOri === 'portrait' || rawOri === 'landscape' || rawOri === 'square'
+          ? rawOri
+          : undefined;
+      const res = await searchBroll({
+        db: ctx.db,
+        engine: ctx.engine,
+        query,
+        orientation,
+        limit: 8,
+      });
+      return {
+        ok: true,
+        pexels_enabled: res.pexelsEnabled,
+        candidates: res.candidates,
       };
     }
 

@@ -59,6 +59,7 @@ export function readRawSettings(db: Database.Database): RigSettings {
     default_model: safeJsonParse(map.get('default_model'), DEFAULT_SETTINGS.default_model),
     token_economy: safeJsonParse(map.get('token_economy'), DEFAULT_SETTINGS.token_economy),
     render_quality: safeJsonParse(map.get('render_quality'), DEFAULT_SETTINGS.render_quality),
+    ui_mode: safeJsonParse(map.get('ui_mode'), DEFAULT_SETTINGS.ui_mode),
     byoa_providers: {
       anthropic: { ...DEFAULT_SETTINGS.byoa_providers.anthropic, ...storedProviders.anthropic },
       gemini: { ...DEFAULT_SETTINGS.byoa_providers.gemini, ...storedProviders.gemini },
@@ -94,6 +95,10 @@ export function readRawSettings(db: Database.Database): RigSettings {
         typeof storedConnectors.webhookUrl === 'string'
           ? storedConnectors.webhookUrl
           : DEFAULT_SETTINGS.connectors.webhookUrl,
+      pexelsApiKey:
+        typeof storedConnectors.pexelsApiKey === 'string'
+          ? storedConnectors.pexelsApiKey
+          : DEFAULT_SETTINGS.connectors.pexelsApiKey ?? '',
       mcpServers: Array.isArray(storedConnectors.mcpServers)
         ? storedConnectors.mcpServers
         : DEFAULT_SETTINGS.connectors.mcpServers,
@@ -133,6 +138,10 @@ export function toPublicSettings(raw: RigSettings): RigSettings {
       ...raw.telegram,
       botToken: raw.telegram.botToken ? maskSecret(raw.telegram.botToken) : '',
       configured: Boolean(raw.telegram.botToken),
+    },
+    connectors: {
+      ...raw.connectors,
+      pexelsApiKey: raw.connectors.pexelsApiKey ? maskSecret(raw.connectors.pexelsApiKey) : '',
     },
   };
 }

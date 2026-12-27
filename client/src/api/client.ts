@@ -20,6 +20,7 @@ export type ReviewStatus = 'pending' | 'approved' | 'needs_revision';
 
 export type TokenEconomyMode = 'ultra_eco' | 'balanced' | 'quality';
 export type RenderQualityPreset = 'draft' | 'standard' | 'master';
+export type UiMode = 'simple' | 'pro';
 export type MotionTheme =
   | 'none'
   | 'kinetic_type'
@@ -282,6 +283,7 @@ export interface ConnectorsSetting {
   youtube: { enabled: boolean; uploadAsDraft: boolean };
   watchFolder: { enabled: boolean; path: string };
   webhookUrl: string;
+  pexelsApiKey?: string;
   mcpServers: McpServerEntry[];
 }
 
@@ -350,6 +352,7 @@ export interface RigSettings {
   default_model: string;
   token_economy: TokenEconomyMode;
   render_quality: RenderQualityPreset;
+  ui_mode: UiMode;
   byoa_providers: {
     anthropic: ByoaProviderSetting;
     gemini: ByoaProviderSetting;
@@ -369,6 +372,7 @@ export interface SettingsPatch {
   default_model?: string;
   token_economy?: TokenEconomyMode;
   render_quality?: RenderQualityPreset;
+  ui_mode?: UiMode;
   byoa_providers?: {
     anthropic?: Partial<ByoaProviderSetting>;
     gemini?: Partial<ByoaProviderSetting>;
@@ -383,6 +387,7 @@ export interface SettingsPatch {
     youtube?: Partial<ConnectorsSetting['youtube']>;
     watchFolder?: Partial<ConnectorsSetting['watchFolder']>;
     webhookUrl?: string;
+    pexelsApiKey?: string;
     mcpServers?: McpServerEntry[];
   };
 }
@@ -416,6 +421,9 @@ export interface EditPlanItem {
   transcript_id?: string;
   removeSilences?: boolean;
   normalizeAudio?: boolean;
+  voiceEnhance?: boolean;
+  autoReframe?: boolean;
+  overlayEngine?: 'auto' | 'ass' | 'commercial_png';
   progressBar?: boolean;
   dynamicCaptions?: boolean;
   motionTheme?: MotionTheme;
@@ -1052,7 +1060,124 @@ export const rigApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  getTranscript: (libraryItemId: string) =>
+    requestJson<{ transcript: TranscriptResponse | null }>(
+      `/api/transcripts?libraryItemId=${encodeURIComponent(libraryItemId)}`
+    ),
+
+  generateTranscript: (payload: {
+    libraryItemId: string;
+    language?: string;
+    allowFallback?: boolean;
+    force?: boolean;
+  }) =>
+    requestJson<{
+      transcript: TranscriptResponse;
+      usedFallback?: boolean;
+      reused?: boolean;
+    }>('/api/transcripts/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  applyTranscriptCuts: (
+    transcriptId: string,
+    payload: {
+      cutSegmentIds: string[];
+      engine?: EngineId;
+      format?: '9:16' | '16:9' | '1:1';
+      voiceEnhance?: boolean;
+      autoReframe?: boolean;
+      normalizeAudio?: boolean;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      job: RenderJob;
+      keptCount: number;
+      cutCount: number;
+      keptDurationSec: number;
+    }>(`/api/transcripts/${encodeURIComponent(transcriptId)}/apply-cuts`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getQueueExportUrl: (
+    engine: EngineId,
+    format: 'fcpxml' | 'otio' = 'fcpxml',
+    jobIds?: string[]
+  ) => {
+    const params = new URLSearchParams({ engine, format });
+    if (jobIds && jobIds.length > 0) params.set('jobIds', jobIds.join(','));
+    return `/api/queue/export-timeline?${params.toString()}`;
+  },
+
+  searchBroll: (payload: {
+    engine: EngineId;
+    query: string;
+    orientation?: 'portrait' | 'landscape' | 'square';
+    limit?: number;
+  }) =>
+    requestJson<{ candidates: BrollCandidate[]; pexelsEnabled: boolean }>(
+      '/api/library/broll-search',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  importBroll: (payload: {
+    engine: EngineId;
+    title: string;
+    downloadUrl: string;
+    sourceId?: string;
+  }) =>
+    requestJson<{ ok: boolean; item: LibraryItem }>('/api/library/broll-import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
+
+export interface AnnotatedTranscriptSegment {
+  id: string;
+  index: number;
+  startSec: number;
+  endSec: number;
+  text: string;
+  isFiller: boolean;
+  isBadTake: boolean;
+  badTakeOfIndex?: number;
+  suggestedCut: boolean;
+  reason?: 'filler' | 'bad_take';
+}
+
+export interface TranscriptResponse {
+  id: string;
+  library_item_id: string | null;
+  language: string | null;
+  backend: string;
+  full_text: string;
+  segments: AnnotatedTranscriptSegment[];
+  summary: {
+    segmentCount: number;
+    badTakeCount: number;
+    fillerCount: number;
+    suggestedCutCount: number;
+    totalDurationSec: number;
+  };
+  created_at: string;
+}
+
+export interface BrollCandidate {
+  id: string;
+  source: 'local' | 'pexels';
+  title: string;
+  durationSec: number;
+  previewUrl: string;
+  downloadUrl: string;
+  thumbnailUrl?: string;
+  width?: number;
+  height?: number;
+  handle?: string;
+}
 
 export interface AgentStreamPayload {
   conversationId: string;

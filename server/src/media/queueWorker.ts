@@ -30,6 +30,7 @@ import {
   renderClip,
   writeSrtFile,
 } from './ffmpeg.js';
+import { renderCommercialOverlayPng } from './commercialOverlay.js';
 import { writeMotionGraphicsAss } from './motionGraphics.js';
 
 interface QueueRow {
@@ -113,6 +114,7 @@ export class RenderQueueWorker {
   private readonly maxConcurrency: number;
   private running = false;
   private timer: NodeJS.Timeout | null = null;
+  private gcTimer: NodeJS.Timeout | null = null;
   private activeJobs = new Map<string, AbortController>();
 
   constructor(options: RenderQueueWorkerOptions) {
@@ -122,6 +124,28 @@ export class RenderQueueWorker {
     this.pollIntervalMs = options.pollIntervalMs ?? 2500;
     this.maxConcurrency =
       options.maxConcurrency ?? Math.min(2, Math.max(1, Math.floor(os.cpus().length / 2)));
+  }
+
+  private cleanupOldLiveFrames(): void {
+    const assetsDir = path.join(this.storageDir, 'assets');
+    if (!fs.existsSync(assetsDir)) return;
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    try {
+      for (const entry of fs.readdirSync(assetsDir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !entry.name.startsWith('live-')) continue;
+        const full = path.join(assetsDir, entry.name);
+        try {
+          const stat = fs.statSync(full);
+          if (stat.mtimeMs < cutoff) {
+            fs.rmSync(full, { recursive: true, force: true });
+          }
+        } catch {
+          // Ignore individual cleanup errors
+        }
+      }
+    } catch {
+      // Non-fatal GC pass
+    }
   }
 
   start(): void {
@@ -137,6 +161,12 @@ export class RenderQueueWorker {
       )
       .run(now);
 
+    this.cleanupOldLiveFrames();
+    this.gcTimer = setInterval(() => {
+      this.cleanupOldLiveFrames();
+    }, 15 * 60 * 1000);
+    this.gcTimer.unref?.();
+
     this.timer = setInterval(() => {
       void this.drain();
     }, this.pollIntervalMs);
@@ -150,6 +180,10 @@ export class RenderQueueWorker {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
+    }
+    if (this.gcTimer) {
+      clearInterval(this.gcTimer);
+      this.gcTimer = null;
     }
     for (const controller of this.activeJobs.values()) {
       controller.abort();
@@ -357,6 +391,7 @@ export class RenderQueueWorker {
     const fullOutputPath = path.join(exportsDir, filename);
     let tmpSrtPath: string | null = null;
     let tmpAssPath: string | null = null;
+    let tmpOverlayPngPath: string | null = null;
 
     try {
       const inputFullPath = this.resolveInputFullPath(job, params);
@@ -573,7 +608,36 @@ export class RenderQueueWorker {
         emitLive('aplicando_camera_cor', 'Aplicando movimento de câmera e cor...', 17);
       }
 
-      if (overlays.length > 0 || (dynamicCaptions && captions.length > 0)) {
+      let commercialOverlayStartSec = 0.1;
+      let commercialOverlayEndSec = Math.min(3.5, expectedDuration);
+      let assOverlays = overlays;
+
+      if (
+        overlays.length > 0 &&
+        motionTheme !== 'none' &&
+        params.overlayEngine !== 'ass' &&
+        (params.overlayEngine === 'commercial_png' || params.overlayEngine === 'auto' || !params.overlayEngine)
+      ) {
+        const hero = overlays[0];
+        const candidatePng = path.join(os.tmpdir(), `rig-ov-${crypto.randomUUID()}.png`);
+        const renderedPng = await renderCommercialOverlayPng({
+          width,
+          height,
+          title: hero.text,
+          subtitle: hero.subtitle,
+          accentHex: hero.accentHex || accentHex,
+          motionTheme,
+          outputPngPath: candidatePng,
+        });
+        if (renderedPng) {
+          tmpOverlayPngPath = renderedPng;
+          commercialOverlayStartSec = hero.startSec;
+          commercialOverlayEndSec = hero.endSec;
+          assOverlays = overlays.slice(1);
+        }
+      }
+
+      if (assOverlays.length > 0 || (dynamicCaptions && captions.length > 0)) {
         emitLive('queimando_motion', 'Gerando tipografia motion e legendas (.ass)...', 20);
         tmpAssPath = path.join(os.tmpdir(), `rig-mg-${crypto.randomUUID()}.ass`);
         writeMotionGraphicsAss(
@@ -585,7 +649,7 @@ export class RenderQueueWorker {
             motionTheme,
             captionStyle,
             captionSize,
-            overlays,
+            overlays: assOverlays,
             captions: dynamicCaptions ? captions : [],
           },
           tmpAssPath
@@ -608,6 +672,16 @@ export class RenderQueueWorker {
           ? params.bgMusicVolume
           : undefined;
 
+      const rawKeepRanges = Array.isArray(params.keepRanges)
+        ? (params.keepRanges as Array<{ startSec?: unknown; endSec?: unknown }>)
+            .filter(
+              (r): r is { startSec: number; endSec: number } =>
+                typeof r?.startSec === 'number' &&
+                typeof r?.endSec === 'number' &&
+                r.endSec > r.startSec
+            )
+        : undefined;
+
       const renderResult = await renderClip(
         {
           inputPath: inputFullPath,
@@ -619,6 +693,10 @@ export class RenderQueueWorker {
           keepOriginalAspect,
           subtitlePath: tmpSrtPath,
           motionAssPath: tmpAssPath,
+          commercialOverlayPath: tmpOverlayPngPath,
+          commercialOverlayStartSec,
+          commercialOverlayEndSec,
+          keepRanges: rawKeepRanges && rawKeepRanges.length > 0 ? rawKeepRanges : undefined,
           removeSilences: params.removeSilences === true,
           silenceNoiseDb:
             typeof params.silenceNoiseDb === 'number' ? params.silenceNoiseDb : undefined,
@@ -631,6 +709,10 @@ export class RenderQueueWorker {
           colorGrade,
           fadeInOut: params.fadeInOut === true,
           normalizeAudio: params.normalizeAudio === true,
+          voiceEnhance: params.voiceEnhance === true,
+          autoReframe: params.autoReframe === true,
+          reframeAnchorX:
+            typeof params.reframeAnchorX === 'number' ? params.reframeAnchorX : undefined,
           progressBar: params.progressBar === true,
           accentHex,
           renderQuality,
@@ -807,6 +889,13 @@ export class RenderQueueWorker {
       if (tmpAssPath && fs.existsSync(tmpAssPath)) {
         try {
           fs.unlinkSync(tmpAssPath);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+      if (tmpOverlayPngPath && fs.existsSync(tmpOverlayPngPath)) {
+        try {
+          fs.unlinkSync(tmpOverlayPngPath);
         } catch {
           // Ignore cleanup errors
         }

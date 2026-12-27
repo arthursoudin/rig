@@ -5,6 +5,7 @@ import {
   AtSign,
   Brain,
   Check,
+  Download,
   Film,
   Layers,
   Pencil,
@@ -19,6 +20,7 @@ import {
 import {
   isAudioItem,
   isImageItem,
+  rigApi,
   type CameraMove,
   type EngineId,
   type FlowAssetKind,
@@ -33,11 +35,13 @@ import {
   type PreviewMedia,
   type QueueSummary,
   type RenderJob,
+  type UiMode,
 } from '../api/client';
 import { LiveEditMonitor } from './LiveEditMonitor';
 
 interface RightPanelProps {
   activeEngine: EngineId;
+  uiMode?: UiMode;
   preferences: Preference[];
   memories: MemoryItem[];
   libraryItems: LibraryItem[];
@@ -71,6 +75,7 @@ interface RightPanelProps {
   onReviewJob: (jobId: string, reviewStatus: 'approved' | 'needs_revision') => Promise<void>;
   onUpdateJobCamera: (jobId: string, cameraMove: CameraMove) => Promise<void>;
   onCaptureLastFrame: (jobId: string) => Promise<void>;
+  onOpenTranscriptCutter?: () => void;
   onStitchSceneBuilder: (payload: {
     jobIds: string[];
     transition: FlowTransition;
@@ -111,6 +116,7 @@ const CAMERA_OPTIONS: Array<{ value: CameraMove; label: string }> = [
 
 export function RightPanel({
   activeEngine,
+  uiMode = 'simple',
   preferences,
   memories,
   libraryItems,
@@ -130,6 +136,7 @@ export function RightPanel({
   onReviewJob,
   onUpdateJobCamera,
   onCaptureLastFrame,
+  onOpenTranscriptCutter,
   onStitchSceneBuilder,
   onRetryJob,
   onDeleteJob,
@@ -139,6 +146,8 @@ export function RightPanel({
   onToast,
 }: RightPanelProps) {
   const [sectionTab, setSectionTab] = useState<'session' | 'memory' | 'ingredients'>('session');
+  const effectiveTab = uiMode === 'simple' ? 'session' : sectionTab;
+  const [cameraDirtyIds, setCameraDirtyIds] = useState<Set<string>>(new Set());
   const [showAddPref, setShowAddPref] = useState(false);
   const [prefKey, setPrefKey] = useState('');
   const [prefValue, setPrefValue] = useState('');
@@ -318,17 +327,17 @@ export function RightPanel({
         <section className="p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
-              {sectionTab === 'session' ? (
+              {effectiveTab === 'session' ? (
                 <SlidersHorizontal size={12} className="text-accent shrink-0" />
-              ) : sectionTab === 'memory' ? (
+              ) : effectiveTab === 'memory' ? (
                 <Brain size={12} className="text-accent shrink-0" />
               ) : (
                 <Sparkles size={12} className="text-accent shrink-0" />
               )}
               <h3 className="font-mono-tech text-[10px] uppercase tracking-wider text-sec font-semibold truncate">
-                {sectionTab === 'session'
+                {effectiveTab === 'session'
                   ? 'Preferências Salvas'
-                  : sectionTab === 'memory'
+                  : effectiveTab === 'memory'
                     ? 'Memória Longa'
                     : 'Ingredientes (Flow)'}
               </h3>
@@ -336,17 +345,17 @@ export function RightPanel({
             <button
               type="button"
               onClick={() => {
-                if (sectionTab === 'session') setShowAddPref((prev) => !prev);
-                else if (sectionTab === 'memory') setShowAddMem((prev) => !prev);
+                if (effectiveTab === 'session') setShowAddPref((prev) => !prev);
+                else if (effectiveTab === 'memory') setShowAddMem((prev) => !prev);
                 else setShowFlowForm((prev) => !prev);
               }}
               className="btn-tactile !p-1 shrink-0"
               title="Adicionar item"
               aria-label="Adicionar item"
             >
-              {(sectionTab === 'session'
+              {(effectiveTab === 'session'
                 ? showAddPref
-                : sectionTab === 'memory'
+                : effectiveTab === 'memory'
                   ? showAddMem
                   : showFlowForm) ? (
                 <X size={12} />
@@ -356,43 +365,45 @@ export function RightPanel({
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-1 p-0.5 rounded-[5px] border border-subtle bg-base">
-            <button
-              type="button"
-              onClick={() => setSectionTab('session')}
-              className={`py-1 rounded-[4px] font-mono-tech text-[9px] cursor-pointer transition-colors ${
-                sectionTab === 'session'
-                  ? 'bg-elevated text-main border border-subtle'
-                  : 'text-mut hover:text-sec'
-              }`}
-            >
-              Sessão ({preferences.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSectionTab('memory')}
-              className={`py-1 rounded-[4px] font-mono-tech text-[9px] cursor-pointer transition-colors ${
-                sectionTab === 'memory'
-                  ? 'bg-elevated text-main border border-subtle'
-                  : 'text-mut hover:text-sec'
-              }`}
-            >
-              Memória ({memories.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSectionTab('ingredients')}
-              className={`py-1 rounded-[4px] font-mono-tech text-[9px] cursor-pointer transition-colors ${
-                sectionTab === 'ingredients'
-                  ? 'bg-elevated text-main border border-subtle'
-                  : 'text-mut hover:text-sec'
-              }`}
-            >
-              Flow ({ingredients.length})
-            </button>
-          </div>
+          {uiMode === 'pro' && (
+            <div className="grid grid-cols-3 gap-1 p-0.5 rounded-[5px] border border-subtle bg-base">
+              <button
+                type="button"
+                onClick={() => setSectionTab('session')}
+                className={`py-1 rounded-[4px] font-mono-tech text-[9px] cursor-pointer transition-colors ${
+                  sectionTab === 'session'
+                    ? 'bg-elevated text-main border border-subtle'
+                    : 'text-mut hover:text-sec'
+                }`}
+              >
+                Sessão ({preferences.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSectionTab('memory')}
+                className={`py-1 rounded-[4px] font-mono-tech text-[9px] cursor-pointer transition-colors ${
+                  sectionTab === 'memory'
+                    ? 'bg-elevated text-main border border-subtle'
+                    : 'text-mut hover:text-sec'
+                }`}
+              >
+                Memória ({memories.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSectionTab('ingredients')}
+                className={`py-1 rounded-[4px] font-mono-tech text-[9px] cursor-pointer transition-colors ${
+                  sectionTab === 'ingredients'
+                    ? 'bg-elevated text-main border border-subtle'
+                    : 'text-mut hover:text-sec'
+                }`}
+              >
+                Flow ({ingredients.length})
+              </button>
+            </div>
+          )}
 
-          {sectionTab === 'session' && (
+          {effectiveTab === 'session' && (
             <>
               {showAddPref && (
                 <form
@@ -505,7 +516,7 @@ export function RightPanel({
             </>
           )}
 
-          {sectionTab === 'memory' && (
+          {effectiveTab === 'memory' && (
             <>
               {showAddMem && (
                 <form
@@ -620,7 +631,7 @@ export function RightPanel({
             </>
           )}
 
-          {sectionTab === 'ingredients' && (
+          {effectiveTab === 'ingredients' && (
             <div className="space-y-2">
               {showFlowForm ? (
                 <form
@@ -771,23 +782,28 @@ export function RightPanel({
           </div>
 
           <LiveEditMonitor
+            uiMode={uiMode}
             liveRender={liveRender}
             streamingTasks={streamingTasks}
             previewMedia={previewMedia}
             originalUrl={originalPreviewUrl}
             activeJobId={matchedPreviewJob?.id ?? null}
+            exportFcpxmlUrl={
+              queueItems.length > 0 ? rigApi.getQueueExportUrl(activeEngine, 'fcpxml') : null
+            }
             capturingFrame={capturingFrame}
             onCaptureLastFrame={handleCapture}
+            onOpenTranscriptCutter={onOpenTranscriptCutter}
             onOpenLibraryModal={onOpenLibraryModal}
             onToast={onToast}
           />
         </section>
 
-        {/* 3. SCENEBUILDER / CLIPES & CENAS */}
+        {/* 3. CLIPES & CENAS (Simples) / SCENEBUILDER (Pro) */}
         <section className="p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-mono-tech text-[10px] uppercase tracking-wider text-sec font-semibold">
-              SceneBuilder / Clipes &amp; Cenas
+              {uiMode === 'pro' ? 'SceneBuilder / Clipes & Cenas' : 'Clipes & Cenas'}
             </h3>
             <span className="font-mono-tech text-[10px] text-mut">
               {orderedJobs.length}
@@ -796,11 +812,13 @@ export function RightPanel({
 
           {orderedJobs.length === 0 ? (
             <p className="text-[11px] text-mut leading-relaxed">
-              Aprove um plano no chat para dirigir câmera, ordenar cenas e costurar a sequência.
+              {uiMode === 'pro'
+                ? 'Aprove um plano no chat para dirigir câmera, ordenar cenas e costurar a sequência.'
+                : 'Aprove um plano no chat para ver seus clipes prontos aqui.'}
             </p>
           ) : (
             <div className="space-y-2">
-              {completedOrderedJobs.length >= 2 && (
+              {uiMode === 'pro' && completedOrderedJobs.length >= 2 && (
                 <div className="p-2 rounded-[5px] border border-subtle bg-base flex flex-wrap items-center justify-between gap-1.5">
                   <div className="inline-flex rounded-[4px] border border-subtle bg-panel p-0.5">
                     <button
@@ -848,6 +866,7 @@ export function RightPanel({
                     : 'static';
                 const isApproved = job.review_status === 'approved';
                 const needsRevision = job.review_status === 'needs_revision';
+                const cameraDirty = cameraDirtyIds.has(job.id);
 
                 return (
                   <div
@@ -878,7 +897,7 @@ export function RightPanel({
                         </div>
                       </div>
                       <div className="flex items-center gap-0.5 shrink-0">
-                        {orderedJobs.length > 1 && (
+                        {uiMode === 'pro' && orderedJobs.length > 1 && (
                           <>
                             <button
                               type="button"
@@ -920,23 +939,47 @@ export function RightPanel({
                       </div>
                     </div>
 
-                    {/* Flow Camera Move Pills */}
-                    <div className="flex flex-wrap items-center gap-1">
-                      {CAMERA_OPTIONS.map((cam) => (
-                        <button
-                          key={cam.value}
-                          type="button"
-                          onClick={() => void onUpdateJobCamera(job.id, cam.value)}
-                          className={`px-1.5 py-0.5 rounded-[3px] border font-mono-tech text-[9px] cursor-pointer ${
-                            cameraMove === cam.value
-                              ? 'border-accent bg-accent-soft text-accent'
-                              : 'border-subtle bg-panel text-mut hover:text-main'
-                          }`}
-                        >
-                          {cam.label}
-                        </button>
-                      ))}
-                    </div>
+                    {/* Flow Camera Move Pills (Pro mode) */}
+                    {uiMode === 'pro' && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {CAMERA_OPTIONS.map((cam) => (
+                          <button
+                            key={cam.value}
+                            type="button"
+                            onClick={() => {
+                              void onUpdateJobCamera(job.id, cam.value);
+                              if (job.status === 'completed') {
+                                setCameraDirtyIds((prev) => new Set(prev).add(job.id));
+                              }
+                            }}
+                            className={`px-1.5 py-0.5 rounded-[3px] border font-mono-tech text-[9px] cursor-pointer ${
+                              cameraMove === cam.value
+                                ? 'border-accent bg-accent-soft text-accent'
+                                : 'border-subtle bg-panel text-mut hover:text-main'
+                            }`}
+                          >
+                            {cam.label}
+                          </button>
+                        ))}
+                        {job.status === 'completed' && cameraDirty && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCameraDirtyIds((prev) => {
+                                const next = new Set(prev);
+                                next.delete(job.id);
+                                return next;
+                              });
+                              void onRetryJob(job.id);
+                            }}
+                            className="px-1.5 py-0.5 rounded-[3px] border border-accent bg-accent text-white font-mono-tech text-[9px] font-semibold cursor-pointer"
+                            title="Re-renderizar imediatamente com o novo movimento de câmera"
+                          >
+                            Re-renderizar
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                     <div className="flex items-center gap-1.5">
                       <button
@@ -963,6 +1006,15 @@ export function RightPanel({
                         <RotateCcw size={11} />
                         <span>Revisar</span>
                       </button>
+                      <a
+                        href={rigApi.getQueueExportUrl(activeEngine, 'fcpxml', [job.id])}
+                        download
+                        className="btn-tactile !py-1 !px-2 text-[10px] no-underline shrink-0"
+                        title="Baixar corte editável FCPXML (DaVinci Resolve / Premiere)"
+                      >
+                        <Download size={11} />
+                        <span>FCPXML</span>
+                      </a>
                     </div>
                   </div>
                 );
@@ -1035,12 +1087,16 @@ export function RightPanel({
                       <span>{job.progress}%</span>
                       <span className="truncate">
                         {job.status === 'queued'
-                          ? 'Aguardando vez na fila...'
+                          ? 'Na fila'
                           : job.status === 'processing'
-                            ? liveForThis
+                            ? uiMode === 'pro' && liveForThis
                               ? `${liveForThis.stageLabel}${liveForThis.fps !== null ? ` • ${liveForThis.fps} fps` : ''}`
-                              : 'FFmpeg processando...'
-                            : job.output_path ?? '—'}
+                              : 'Processando vídeo...'
+                            : uiMode === 'pro'
+                              ? job.output_path ?? '—'
+                              : job.status === 'completed'
+                                ? 'Pronto para reproduzir'
+                                : '—'}
                       </span>
                     </div>
 

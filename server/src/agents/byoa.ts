@@ -16,6 +16,7 @@ export interface ByoaToolCall {
 export interface ByoaMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
+  images?: Array<{ mimeType: string; base64: string }>;
   toolCalls?: ByoaToolCall[];
   toolCallId?: string;
   toolName?: string;
@@ -523,6 +524,18 @@ async function callOpenAi(options: ByoaRequestOptions): Promise<ByoaResponse> {
         })),
       };
     }
+    if (msg.images && msg.images.length > 0 && msg.role === 'user') {
+      return {
+        role: 'user',
+        content: [
+          { type: 'text', text: msg.content },
+          ...msg.images.map((img) => ({
+            type: 'image_url',
+            image_url: { url: `data:${img.mimeType};base64,${img.base64}` },
+          })),
+        ],
+      };
+    }
     return { role: msg.role, content: msg.content };
   });
 
@@ -639,6 +652,23 @@ async function callAnthropic(options: ByoaRequestOptions): Promise<ByoaResponse>
         });
       }
       apiMessages.push({ role: 'assistant', content: blocks });
+      continue;
+    }
+    if (msg.images && msg.images.length > 0 && msg.role === 'user') {
+      apiMessages.push({
+        role: 'user',
+        content: [
+          ...msg.images.map((img) => ({
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: img.mimeType,
+              data: img.base64,
+            },
+          })),
+          { type: 'text', text: msg.content },
+        ],
+      });
       continue;
     }
     apiMessages.push({
@@ -793,9 +823,15 @@ async function callGemini(options: ByoaRequestOptions): Promise<ByoaResponse> {
       contents.push({ role: 'model', parts });
       continue;
     }
+    const parts: unknown[] = [{ text: msg.content }];
+    if (msg.images && msg.images.length > 0 && msg.role === 'user') {
+      for (const img of msg.images) {
+        parts.push({ inlineData: { mimeType: img.mimeType, data: img.base64 } });
+      }
+    }
     contents.push({
       role: msg.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: msg.content }],
+      parts,
     });
   }
 

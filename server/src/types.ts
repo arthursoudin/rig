@@ -20,6 +20,7 @@ export type ReviewStatus = 'pending' | 'approved' | 'needs_revision';
 
 export type TokenEconomyMode = 'ultra_eco' | 'balanced' | 'quality';
 export type RenderQualityPreset = 'draft' | 'standard' | 'master';
+export type UiMode = 'simple' | 'pro';
 export type MotionTheme =
   | 'none'
   | 'kinetic_type'
@@ -40,6 +41,7 @@ export type FlowTransition = 'cut' | 'fade';
 
 export const TOKEN_ECONOMY_MODES = ['ultra_eco', 'balanced', 'quality'] as const;
 export const RENDER_QUALITY_PRESETS = ['draft', 'standard', 'master'] as const;
+export const UI_MODES = ['simple', 'pro'] as const;
 export const CAPTION_SIZES = ['sm', 'md', 'lg'] as const;
 export const CAMERA_MOVES = ['static', 'dolly_in', 'pan_left', 'pan_right', 'handheld'] as const;
 
@@ -296,6 +298,7 @@ export interface ConnectorsSetting {
   youtube: { enabled: boolean; uploadAsDraft: boolean };
   watchFolder: { enabled: boolean; path: string };
   webhookUrl: string;
+  pexelsApiKey?: string;
   mcpServers: McpServerEntry[];
 }
 
@@ -350,6 +353,11 @@ export interface WordCaptionSegment {
 export interface ClipMotionOptions {
   removeSilences?: boolean;
   normalizeAudio?: boolean;
+  voiceEnhance?: boolean;
+  autoReframe?: boolean;
+  reframeAnchorX?: number;
+  overlayEngine?: 'auto' | 'ass' | 'commercial_png';
+  keepRanges?: Array<{ startSec: number; endSec: number }>;
   progressBar?: boolean;
   dynamicCaptions?: boolean;
   motionTheme?: MotionTheme;
@@ -414,6 +422,7 @@ export interface RigSettings {
   default_model: string;
   token_economy: TokenEconomyMode;
   render_quality: RenderQualityPreset;
+  ui_mode: UiMode;
   byoa_providers: {
     anthropic: ByoaProviderSetting;
     gemini: ByoaProviderSetting;

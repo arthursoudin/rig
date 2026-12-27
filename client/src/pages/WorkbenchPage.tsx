@@ -23,6 +23,7 @@ import {
   type QueueSummary,
   type RenderJob,
   type TokenEconomyMode,
+  type UiMode,
   type Workflow,
 } from '../api/client';
 import { ChatWorkspace } from '../components/ChatWorkspace';
@@ -31,12 +32,14 @@ import { MobileDrawer, MobileDrawerBackdrop } from '../components/MobileDrawer';
 import type { PreferencesBatchPayload } from '../components/PreferencesModeCard';
 import { RightPanel } from '../components/RightPanel';
 import { Sidebar, type CategoryBucket } from '../components/Sidebar';
+import { TranscriptCutModal } from '../components/TranscriptCutModal';
 
 interface WorkbenchPageProps {
   activeEngine: EngineId;
   engineMeta: EngineMeta;
   selectedModel: string;
   tokenEconomy: TokenEconomyMode;
+  uiMode?: UiMode;
   refreshTick: number;
   agentStream: AgentStreamPayload | null;
   liveRender: LiveRenderPayload | null;
@@ -65,6 +68,7 @@ export function WorkbenchPage({
   engineMeta,
   selectedModel,
   tokenEconomy,
+  uiMode = 'simple',
   refreshTick,
   agentStream,
   liveRender,
@@ -94,6 +98,7 @@ export function WorkbenchPage({
   const [streamingTasks, setStreamingTasks] = useState<MessageTask[] | null>(null);
   const [libraryModalOpen, setLibraryModalOpen] = useState(false);
   const [libraryModalCategory, setLibraryModalCategory] = useState('all');
+  const [transcriptModalOpen, setTranscriptModalOpen] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const activeConvRef = useRef<string | null>(null);
@@ -937,6 +942,19 @@ export function WorkbenchPage({
     }
   }
 
+  const activeVideoForTranscript =
+    allEngineLibrary.find(
+      (it) =>
+        isVideoItem(it) &&
+        ((previewMedia?.handle && `@${it.handle}` === previewMedia.handle) ||
+          (previewMedia?.url && it.file_url === previewMedia.url))
+    ) ??
+    allEngineLibrary.find((it) => isVideoItem(it)) ??
+    null;
+
+  const exportFcpxmlUrl =
+    queueItems.length > 0 ? rigApi.getQueueExportUrl(activeEngine, 'fcpxml') : null;
+
   return (
     <section className="h-full flex relative overflow-hidden">
       <MobileDrawerBackdrop
@@ -973,6 +991,8 @@ export function WorkbenchPage({
         workflows={workflows}
         selectedModel={selectedModel}
         tokenEconomy={tokenEconomy}
+        uiMode={uiMode}
+        exportFcpxmlUrl={exportFcpxmlUrl}
         draftText={draftText}
         sending={sending}
         streamingTasks={streamingTasks}
@@ -1001,6 +1021,7 @@ export function WorkbenchPage({
       <MobileDrawer side="right" open={rightDrawerOpen} onClose={onCloseDrawers}>
         <RightPanel
           activeEngine={activeEngine}
+          uiMode={uiMode}
           preferences={preferences}
           memories={memories}
           libraryItems={allEngineLibrary}
@@ -1022,6 +1043,14 @@ export function WorkbenchPage({
           onReviewJob={handleReviewJob}
           onUpdateJobCamera={handleUpdateJobCamera}
           onCaptureLastFrame={handleCaptureLastFrame}
+          onOpenTranscriptCutter={() => {
+            if (!activeVideoForTranscript) {
+              onToast('Envie ou selecione um vídeo primeiro para cortar pelo texto.', 'info');
+              setLibraryModalOpen(true);
+              return;
+            }
+            setTranscriptModalOpen(true);
+          }}
           onStitchSceneBuilder={handleStitchSceneBuilder}
           onRetryJob={handleRetryJob}
           onDeleteJob={handleDeleteJob}
@@ -1046,6 +1075,18 @@ export function WorkbenchPage({
         onInsertHandle={handleInsertHandle}
         onPreviewMedia={setPreviewMedia}
         onLibraryChanged={() => void loadLibrary()}
+        onToast={onToast}
+      />
+
+      <TranscriptCutModal
+        open={transcriptModalOpen}
+        activeEngine={activeEngine}
+        videoItem={activeVideoForTranscript}
+        onClose={() => setTranscriptModalOpen(false)}
+        onRenderedJob={async (msg) => {
+          await loadQueue();
+          onToast(msg, 'success');
+        }}
         onToast={onToast}
       />
     </section>

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { CameraMove, ColorGradePreset, FlowTransition, RenderQualityPreset } from '../types.js';
+import { detectSubjectAnchorX } from './visionEngine.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -43,6 +44,10 @@ export interface FfmpegRenderOptions {
   keepOriginalAspect?: boolean;
   subtitlePath?: string | null;
   motionAssPath?: string | null;
+  commercialOverlayPath?: string | null;
+  commercialOverlayStartSec?: number;
+  commercialOverlayEndSec?: number;
+  keepRanges?: Array<{ startSec: number; endSec: number }>;
   removeSilences?: boolean;
   silenceNoiseDb?: number;
   minSilenceSec?: number;
@@ -52,6 +57,9 @@ export interface FfmpegRenderOptions {
   colorGrade?: ColorGradePreset;
   fadeInOut?: boolean;
   normalizeAudio?: boolean;
+  voiceEnhance?: boolean;
+  autoReframe?: boolean;
+  reframeAnchorX?: number;
   progressBar?: boolean;
   accentHex?: string;
   renderQuality?: RenderQualityPreset;
@@ -572,13 +580,15 @@ export async function detectSilences(
 
 function getAspectDimensions(
   ratio: '9:16' | '16:9' | '1:1',
-  quality: RenderQualityPreset = 'standard'
+  quality: RenderQualityPreset = 'standard',
+  anchorX = 0.5
 ): {
   width: number;
   height: number;
   vf: string;
 } {
   const isDraft = quality === 'draft';
+  const clampedAnchor = Math.max(0.1, Math.min(0.9, Number.isFinite(anchorX) ? anchorX : 0.5)).toFixed(3);
   if (ratio === '16:9') {
     const w = isDraft ? 1280 : 1920;
     const h = isDraft ? 720 : 1080;
@@ -593,7 +603,7 @@ function getAspectDimensions(
     return {
       width: s,
       height: s,
-      vf: `scale=${s}:${s}:force_original_aspect_ratio=increase,crop=${s}:${s},setsar=1`,
+      vf: `scale=${s}:${s}:force_original_aspect_ratio=increase,crop=${s}:${s}:x='max(0,min(iw-${s},round(iw*${clampedAnchor}-${s}/2)))':y='(ih-${s})/2',setsar=1`,
     };
   }
   const w = isDraft ? 720 : 1080;
@@ -601,7 +611,7 @@ function getAspectDimensions(
   return {
     width: w,
     height: h,
-    vf: `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1`,
+    vf: `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}:x='max(0,min(iw-${w},round(iw*${clampedAnchor}-${w}/2)))':y='(ih-${h})/2',setsar=1`,
   };
 }
 
@@ -656,7 +666,21 @@ export async function renderClip(
   fs.mkdirSync(path.dirname(options.outputPath), { recursive: true });
   const ratio = options.aspectRatio ?? '9:16';
   const quality: RenderQualityPreset = options.renderQuality ?? 'standard';
-  const dim = getAspectDimensions(ratio, quality);
+  let resolvedAnchorX =
+    typeof options.reframeAnchorX === 'number' && Number.isFinite(options.reframeAnchorX)
+      ? options.reframeAnchorX
+      : 0.5;
+  if (
+    options.autoReframe &&
+    options.reframeAnchorX === undefined &&
+    !options.keepOriginalAspect &&
+    ratio !== '16:9' &&
+    options.inputPath
+  ) {
+    const detectedAnchor = await detectSubjectAnchorX(options.inputPath);
+    resolvedAnchorX = detectedAnchor.anchorX;
+  }
+  const dim = getAspectDimensions(ratio, quality, resolvedAnchorX);
 
   let usedSubtitles = false;
   let usedMotionGraphics = false;
@@ -676,6 +700,10 @@ export async function renderClip(
 
   const hasMotionAss = Boolean(options.motionAssPath && fs.existsSync(options.motionAssPath));
   const hasSubtitleFile = Boolean(options.subtitlePath && fs.existsSync(options.subtitlePath));
+  const hasCommercialOverlay = Boolean(
+    options.commercialOverlayPath && fs.existsSync(options.commercialOverlayPath)
+  );
+  const hasKeepRanges = Boolean(options.keepRanges && options.keepRanges.length > 0);
   const gradeFilter = getColorGradeFilter(options.colorGrade);
   const hasCameraMove = Boolean(options.cameraMove && options.cameraMove !== 'static');
   const hasVoiceover = Boolean(options.voiceoverPath && fs.existsSync(options.voiceoverPath));
@@ -713,10 +741,14 @@ export async function renderClip(
     const canStreamCopy =
       quality !== 'draft' &&
       !options.removeSilences &&
+      !hasKeepRanges &&
       !hasMotionAss &&
+      !hasCommercialOverlay &&
       !hasSubtitleFile &&
       !options.progressBar &&
       !options.normalizeAudio &&
+      !options.voiceEnhance &&
+      !options.autoReframe &&
       !options.fadeInOut &&
       !gradeFilter &&
       !hasCameraMove &&
@@ -762,8 +794,29 @@ export async function renderClip(
       };
     }
 
-    // Real silence detection (jump cuts) with human breath padding & segment merging
-    if (options.removeSilences && probe.hasAudio) {
+    // Explicit transcript-driven keepRanges take precedence over silence detection
+    if (hasKeepRanges && options.keepRanges) {
+      const normalized = options.keepRanges
+        .map((r) => ({
+          startSec: Math.max(0, Math.max(r.startSec, safeStart) - safeStart),
+          endSec: Math.min(targetDurationSec, Math.min(r.endSec, safeEnd) - safeStart),
+        }))
+        .filter((r) => r.endSec - r.startSec >= 0.15)
+        .sort((a, b) => a.startSec - b.startSec)
+        .slice(0, 60);
+
+      if (normalized.length > 0) {
+        speechSegments = normalized.map((s) => ({
+          startSec: Number(s.startSec.toFixed(3)),
+          endSec: Number(s.endSec.toFixed(3)),
+          durationSec: Number((s.endSec - s.startSec).toFixed(3)),
+        }));
+        targetDurationSec = Number(
+          speechSegments.reduce((acc, s) => acc + s.durationSec, 0).toFixed(3)
+        );
+      }
+    } else if (options.removeSilences && probe.hasAudio) {
+      // Real silence detection (jump cuts) with human breath padding & segment merging
       try {
         const noiseDb = options.silenceNoiseDb ?? -32;
         const minDurationSec = options.minSilenceSec ?? 0.45;
@@ -927,6 +980,22 @@ export async function renderClip(
     videoLabel = '[vout]';
   }
 
+  // Optional 2x-supersampled commercial RGBA PNG overlay (slide-in animation)
+  if (hasCommercialOverlay && options.commercialOverlayPath) {
+    const ovIdx = nextInputIdx++;
+    args.push('-loop', '1', '-i', options.commercialOverlayPath);
+    const ovStart = Math.max(0, options.commercialOverlayStartSec ?? 0.1).toFixed(3);
+    const ovEnd = Math.max(
+      Number(ovStart) + 0.5,
+      Math.min(targetDurationSec, options.commercialOverlayEndSec ?? Math.min(3.5, targetDurationSec))
+    ).toFixed(3);
+    complexParts.push(
+      `${videoLabel}[${ovIdx}:v]overlay=x=0:y='if(lt(t-${ovStart},0.28),(1-(t-${ovStart})/0.28)*24,0)':shortest=1:enable='between(t,${ovStart},${ovEnd})'[vov]`
+    );
+    videoLabel = '[vov]';
+    usedMotionGraphics = true;
+  }
+
   // Optional voiceover track
   let voiceIdx: number | null = null;
   if (hasVoiceover && options.voiceoverPath) {
@@ -966,13 +1035,20 @@ export async function renderClip(
     audioLabel = '[amixed]';
   }
 
-  // Optional audio fade in/out + loudness normalization (-14 LUFS)
+  // Optional audio fade in/out + Studio Voice cleanup (highpass + FFT denoise + compressor) + loudness (-14 LUFS)
   if (audioLabel && options.fadeInOut && targetDurationSec >= 1.2) {
     const outStart = Math.max(0.25, targetDurationSec - 0.25).toFixed(3);
     complexParts.push(
       `${audioLabel}afade=t=in:st=0:d=0.25,afade=t=out:st=${outStart}:d=0.25[afaded]`
     );
     audioLabel = '[afaded]';
+  }
+
+  if (audioLabel && options.voiceEnhance) {
+    complexParts.push(
+      `${audioLabel}highpass=f=80,afftdn=nf=-25:tn=1,acompressor=threshold=-20dB:ratio=3:attack=10:release=120[aclean]`
+    );
+    audioLabel = '[aclean]';
   }
 
   if (audioLabel && options.normalizeAudio) {

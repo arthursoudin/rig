@@ -1,0 +1,17 @@
+node_modules
+server/node_modules
+client/node_modules
+server/dist
+client/dist
+data/*.sqlite
+data/*.sqlite-shm
+data/*.sqlite-wal
+storage/uploads/*
+storage/clips/*
+storage/exports/*
+storage/assets/*
+!storage/**/.gitkeep
+.git
+.gitignore
+*.log
+.DS_Store

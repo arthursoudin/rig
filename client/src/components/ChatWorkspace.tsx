@@ -35,6 +35,7 @@ import {
   type ColorGradePreset,
   type EditLevel,
   type TokenEconomyMode,
+  type UiMode,
   type Workflow,
 } from '../api/client';
 import {
@@ -51,6 +52,8 @@ interface ChatWorkspaceProps {
   workflows: Workflow[];
   selectedModel: string;
   tokenEconomy: TokenEconomyMode;
+  uiMode?: UiMode;
+  exportFcpxmlUrl?: string | null;
   draftText: string;
   sending: boolean;
   streamingTasks?: MessageTask[] | null;
@@ -208,6 +211,8 @@ export function ChatWorkspace({
   workflows,
   selectedModel,
   tokenEconomy,
+  uiMode = 'simple',
+  exportFcpxmlUrl,
   draftText,
   sending,
   streamingTasks,
@@ -242,6 +247,7 @@ export function ChatWorkspace({
   const [editingMsgDraft, setEditingMsgDraft] = useState('');
   const [showSaveFlow, setShowSaveFlow] = useState(false);
   const [showPrefsBar, setShowPrefsBar] = useState(false);
+  const [expandedAdvancedPlanIds, setExpandedAdvancedPlanIds] = useState<Record<string, boolean>>({});
   const [flowName, setFlowName] = useState('');
   const [flowSlash, setFlowSlash] = useState('');
   const [flowDesc, setFlowDesc] = useState('');
@@ -1010,7 +1016,7 @@ export function ChatWorkspace({
 
                         const isDraft = first.renderQuality === 'draft';
 
-                        const chips: Array<{
+                        const basicChips: Array<{
                           key: string;
                           label: string;
                           active: boolean;
@@ -1018,7 +1024,7 @@ export function ChatWorkspace({
                         }> = [
                           {
                             key: 'jump-cuts',
-                            label: 'Jump Cuts',
+                            label: 'Cortar Silêncios',
                             active: Boolean(first.removeSilences),
                             onClick: () =>
                               parsedPlan.items.map((it) => ({
@@ -1026,6 +1032,61 @@ export function ChatWorkspace({
                                 removeSilences: !first.removeSilences,
                               })),
                           },
+                          {
+                            key: 'voice-enhance',
+                            label: 'Voz de Estúdio',
+                            active: Boolean(first.voiceEnhance),
+                            onClick: () =>
+                              parsedPlan.items.map((it) => ({
+                                ...it,
+                                voiceEnhance: !first.voiceEnhance,
+                              })),
+                          },
+                          {
+                            key: 'auto-reframe',
+                            label: 'Auto-Enquadrar 9:16',
+                            active: Boolean(first.autoReframe),
+                            onClick: () =>
+                              parsedPlan.items.map((it) => ({
+                                ...it,
+                                autoReframe: !first.autoReframe,
+                              })),
+                          },
+                          {
+                            key: 'captions',
+                            label: captionsLabel,
+                            active: captionsMode !== 'off',
+                            onClick: () => {
+                              if (captionsMode === 'off') {
+                                const nextStyle: CaptionStyle = 'whisper_clean';
+                                return parsedPlan.items.map((it) => ({
+                                  ...it,
+                                  dynamicCaptions: true,
+                                  captionStyle: nextStyle,
+                                }));
+                              }
+                              if (captionsMode === 'clean') {
+                                const nextStyle: CaptionStyle = 'kinetic_highlight';
+                                return parsedPlan.items.map((it) => ({
+                                  ...it,
+                                  dynamicCaptions: true,
+                                  captionStyle: nextStyle,
+                                }));
+                              }
+                              return parsedPlan.items.map((it) => ({
+                                ...it,
+                                dynamicCaptions: false,
+                              }));
+                            },
+                          },
+                        ];
+
+                        const proChips: Array<{
+                          key: string;
+                          label: string;
+                          active: boolean;
+                          onClick: () => EditPlanItem[];
+                        }> = [
                           {
                             key: 'punch-in',
                             label: 'Punch-in',
@@ -1061,33 +1122,6 @@ export function ChatWorkspace({
                                           },
                                         ],
                               })),
-                          },
-                          {
-                            key: 'captions',
-                            label: captionsLabel,
-                            active: captionsMode !== 'off',
-                            onClick: () => {
-                              if (captionsMode === 'off') {
-                                const nextStyle: CaptionStyle = 'whisper_clean';
-                                return parsedPlan.items.map((it) => ({
-                                  ...it,
-                                  dynamicCaptions: true,
-                                  captionStyle: nextStyle,
-                                }));
-                              }
-                              if (captionsMode === 'clean') {
-                                const nextStyle: CaptionStyle = 'kinetic_highlight';
-                                return parsedPlan.items.map((it) => ({
-                                  ...it,
-                                  dynamicCaptions: true,
-                                  captionStyle: nextStyle,
-                                }));
-                              }
-                              return parsedPlan.items.map((it) => ({
-                                ...it,
-                                dynamicCaptions: false,
-                              }));
-                            },
                           },
                           ...(captionsMode !== 'off'
                             ? [
@@ -1145,9 +1179,13 @@ export function ChatWorkspace({
                           },
                         ];
 
+                        const showPro =
+                          uiMode === 'pro' || Boolean(expandedAdvancedPlanIds[message.id]);
+                        const visibleChips = showPro ? [...basicChips, ...proChips] : basicChips;
+
                         return (
                           <div className="px-2.5 pb-2.5 flex flex-wrap items-center gap-1.5">
-                            {chips.map((t) =>
+                            {visibleChips.map((t) =>
                               message.plan_status === 'pending' ? (
                                 <button
                                   key={t.key}
@@ -1171,6 +1209,20 @@ export function ChatWorkspace({
                                 </span>
                               ) : null
                             )}
+                            {uiMode === 'simple' && message.plan_status === 'pending' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedAdvancedPlanIds((prev) => ({
+                                    ...prev,
+                                    [message.id]: !prev[message.id],
+                                  }))
+                                }
+                                className="px-2 py-1 rounded-[4px] text-[10px] font-mono-tech text-mut hover:text-main cursor-pointer bg-transparent border-0"
+                              >
+                                {showPro ? 'Ocultar avançados' : '⚙ Ajustes avançados'}
+                              </button>
+                            )}
                           </div>
                         );
                       })()}
@@ -1192,6 +1244,16 @@ export function ChatWorkspace({
                           >
                             <span>Pedir Ajuste</span>
                           </button>
+                          {exportFcpxmlUrl && (
+                            <a
+                              href={exportFcpxmlUrl}
+                              download
+                              className="btn-tactile !py-1.5 text-[11px] no-underline ml-auto"
+                              title="Baixar corte editável para DaVinci Resolve / Premiere"
+                            >
+                              <span>Exportar FCPXML</span>
+                            </a>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1441,17 +1503,19 @@ export function ChatWorkspace({
                 ))}
               </select>
 
-              <select
-                value={tokenEconomy}
-                onChange={(e) => onChangeTokenEconomy(e.target.value as TokenEconomyMode)}
-                aria-label="Modo de economia de tokens"
-                title="Controla economia de tokens, cache de prompt e atalho local 0-token"
-                className="btn-tactile !py-1 !px-2 font-mono-tech text-[11px] focus:outline-none"
-              >
-                <option value="ultra_eco">Eco ⚡</option>
-                <option value="balanced">Equilibrado</option>
-                <option value="quality">Qualidade</option>
-              </select>
+              {uiMode === 'pro' && (
+                <select
+                  value={tokenEconomy}
+                  onChange={(e) => onChangeTokenEconomy(e.target.value as TokenEconomyMode)}
+                  aria-label="Modo de economia de tokens"
+                  title="Controla economia de tokens, cache de prompt e atalho local 0-token"
+                  className="btn-tactile !py-1 !px-2 font-mono-tech text-[11px] focus:outline-none"
+                >
+                  <option value="ultra_eco">Eco ⚡</option>
+                  <option value="balanced">Equilibrado</option>
+                  <option value="quality">Qualidade</option>
+                </select>
+              )}
             </div>
 
             {/* Right Controls: Quick Submode Cycle (⇄) + ENVIAR / PARAR */}

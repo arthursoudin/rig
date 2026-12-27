@@ -105,6 +105,24 @@ export function selectToolsForTurn(
     ) {
       return false;
     }
+    if (
+      tool.name === 'inspect_video_frames' &&
+      (!ctx.hasVideo || !/(olh|ver|assist|enquadr|reframe|rosto|frame|grade|contact|cena)/i.test(lower))
+    ) {
+      return false;
+    }
+    if (
+      tool.name === 'export_editable_timeline' &&
+      !/(fcpxml|xml|otio|davinci|resolve|premiere|capcut|timeline|exportar projeto|edit[aá]vel)/i.test(lower)
+    ) {
+      return false;
+    }
+    if (
+      tool.name === 'search_broll' &&
+      !/(b-?roll|banco|pexels|v[ií]deo de apoio|stock|inserir cena|inserir imagem)/i.test(lower)
+    ) {
+      return false;
+    }
 
     return true;
   });

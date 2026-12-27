@@ -6,6 +6,7 @@ import {
   type EngineId,
   type PageId,
   type ThemeId,
+  type UiMode,
 } from '../api/client';
 
 interface TopBarProps {
@@ -13,11 +14,13 @@ interface TopBarProps {
   activeEngine: EngineId;
   theme: ThemeId;
   accent: AccentId;
+  uiMode: UiMode;
   apiOnline: boolean;
   onSelectPage: (page: PageId) => void;
   onSelectEngine: (engine: EngineId) => void;
   onChangeTheme: (theme: ThemeId) => void;
   onChangeAccent: (accent: AccentId) => void;
+  onChangeUiMode: (mode: UiMode) => void;
   onToggleLeftDrawer: () => void;
   onToggleRightDrawer: () => void;
 }
@@ -41,11 +44,13 @@ export function TopBar({
   activeEngine,
   theme,
   accent,
+  uiMode,
   apiOnline,
   onSelectPage,
   onSelectEngine,
   onChangeTheme,
   onChangeAccent,
+  onChangeUiMode,
   onToggleLeftDrawer,
   onToggleRightDrawer,
 }: TopBarProps) {
@@ -198,8 +203,38 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Right: Theme/Accent, API shortcut, discreet PC Local status, mobile drawer */}
+        {/* Right: Simples/Pro toggle, Theme/Accent, API shortcut, discreet PC Local status, mobile drawer */}
         <div className="flex items-center gap-2 shrink-0">
+          <div
+            className="inline-flex rounded-[5px] border border-subtle bg-base p-0.5 shrink-0"
+            role="group"
+            aria-label="Modo de interface"
+            title="Alternar entre interface limpa (Simples) e controles técnicos completos (Pro)"
+          >
+            <button
+              type="button"
+              onClick={() => onChangeUiMode('simple')}
+              className={`px-2 py-0.5 rounded-[3px] text-[11px] font-medium cursor-pointer transition-colors ${
+                uiMode === 'simple'
+                  ? 'bg-accent text-white'
+                  : 'text-sec hover:text-main'
+              }`}
+            >
+              Simples
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeUiMode('pro')}
+              className={`px-2 py-0.5 rounded-[3px] text-[11px] font-mono-tech font-medium cursor-pointer transition-colors ${
+                uiMode === 'pro'
+                  ? 'bg-elevated text-main border border-subtle'
+                  : 'text-sec hover:text-main'
+              }`}
+            >
+              Pro
+            </button>
+          </div>
+
           <div ref={themeRef} className="relative">
             <button
               type="button"

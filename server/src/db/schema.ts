@@ -166,6 +166,7 @@ export const DEFAULT_SETTINGS: RigSettings = {
   default_model: 'anthropic:claude-3-7-sonnet',
   token_economy: 'balanced',
   render_quality: 'standard',
+  ui_mode: 'simple',
   byoa_providers: {
     anthropic: {
       enabled: false,
@@ -284,6 +285,7 @@ export const DEFAULT_SETTINGS: RigSettings = {
     youtube: { enabled: false, uploadAsDraft: true },
     watchFolder: { enabled: true, path: '/storage/uploads' },
     webhookUrl: '',
+    pexelsApiKey: '',
     mcpServers: [],
   },
 };

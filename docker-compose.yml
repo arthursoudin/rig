@@ -1,0 +1,15 @@
+services:
+  rig:
+    build: .
+    container_name: rig-workbench
+    restart: unless-stopped
+    ports:
+      - "4080:4080"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "4080"
+      RIG_DB_PATH: "/app/data/rig.sqlite"
+      RIG_STORAGE_DIR: "/app/storage"
+    volumes:
+      - ./data:/app/data
+      - ./storage:/app/storage

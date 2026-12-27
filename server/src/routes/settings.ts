@@ -11,6 +11,7 @@ import {
   RENDER_QUALITY_PRESETS,
   THEME_IDS,
   TOKEN_ECONOMY_MODES,
+  UI_MODES,
   type RigSettings,
 } from '../types.js';
 import type { RouteDeps } from './context.js';
@@ -41,6 +42,7 @@ const patchSettingsSchema = z.object({
   default_model: z.string().trim().min(1).max(160).optional(),
   token_economy: z.enum(TOKEN_ECONOMY_MODES).optional(),
   render_quality: z.enum(RENDER_QUALITY_PRESETS).optional(),
+  ui_mode: z.enum(UI_MODES).optional(),
   byoa_providers: z
     .object({
       anthropic: providerPatchSchema,
@@ -81,6 +83,7 @@ const patchSettingsSchema = z.object({
         })
         .optional(),
       webhookUrl: z.string().max(500).optional(),
+      pexelsApiKey: z.string().max(500).optional(),
       mcpServers: z
         .array(
           z.object({
@@ -116,6 +119,7 @@ export function createSettingsRouter(deps: RouteDeps): Router {
         default_model: parsed.default_model ?? current.default_model,
         token_economy: parsed.token_economy ?? current.token_economy,
         render_quality: parsed.render_quality ?? current.render_quality,
+        ui_mode: parsed.ui_mode ?? current.ui_mode,
         byoa_providers: {
           anthropic: {
             ...current.byoa_providers.anthropic,
@@ -181,6 +185,10 @@ export function createSettingsRouter(deps: RouteDeps): Router {
             parsed.connectors?.webhookUrl !== undefined
               ? parsed.connectors.webhookUrl
               : current.connectors.webhookUrl,
+          pexelsApiKey: mergeSecret(
+            current.connectors.pexelsApiKey ?? '',
+            parsed.connectors?.pexelsApiKey
+          ),
           mcpServers:
             parsed.connectors?.mcpServers !== undefined
               ? parsed.connectors.mcpServers

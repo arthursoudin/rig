@@ -13,6 +13,7 @@ import {
   type SystemStatusResponse,
   type ThemeId,
   type TokenEconomyMode,
+  type UiMode,
   type Workflow,
 } from './api/client';
 import { ToastStack, type ToastItem } from './components/Toast';
@@ -189,6 +190,23 @@ export function App() {
     }
   }
 
+  async function handleChangeUiMode(uiMode: UiMode) {
+    try {
+      await patchSettings({ ui_mode: uiMode });
+      pushToast(
+        uiMode === 'simple'
+          ? 'HUD Simples ativado (só o essencial).'
+          : 'HUD Pro ativado (controles completos).',
+        'info'
+      );
+    } catch (err) {
+      pushToast(
+        err instanceof Error ? err.message : 'Erro ao alternar modo da interface.',
+        'error'
+      );
+    }
+  }
+
   async function handleRunWorkflowInChat(workflow: Workflow) {
     if (settings && settings.active_engine !== workflow.engine) {
       try {
@@ -248,6 +266,7 @@ export function App() {
         activeEngine={activeEngine}
         theme={settings.theme}
         accent={settings.accent}
+        uiMode={settings.ui_mode ?? 'simple'}
         apiOnline={apiOnline}
         onSelectPage={(page) => {
           setActivePage(page);
@@ -257,6 +276,7 @@ export function App() {
         onSelectEngine={(engine) => void handleSelectEngine(engine)}
         onChangeTheme={(theme) => void handleChangeTheme(theme)}
         onChangeAccent={(accent) => void handleChangeAccent(accent)}
+        onChangeUiMode={(mode) => void handleChangeUiMode(mode)}
         onToggleLeftDrawer={() => {
           setRightDrawerOpen(false);
           setLeftDrawerOpen((prev) => !prev);
@@ -274,6 +294,7 @@ export function App() {
             engineMeta={engineMeta}
             selectedModel={settings.default_model}
             tokenEconomy={settings.token_economy}
+            uiMode={settings.ui_mode ?? 'simple'}
             refreshTick={refreshTick}
             agentStream={agentStream}
             liveRender={liveRender}

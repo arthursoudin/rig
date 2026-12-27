@@ -496,6 +496,47 @@ export function AutomationsPage({
                 />
               </div>
             </div>
+
+            {/* Pexels Stock B-Roll API Key */}
+            <div className="rounded-[5px] border border-subtle bg-elevated/60 p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-medium text-main">
+                    Pexels B-Roll (Opcional)
+                  </div>
+                  <div className="text-xs text-sec">
+                    Chave gratuita da API Pexels para buscar vídeos de apoio automáticos (sem chave, usa sua biblioteca local).
+                  </div>
+                </div>
+                <span className="font-mono-tech text-[10px] text-mut shrink-0">
+                  {settings.connectors.pexelsApiKey ? 'CONFIGURADA' : 'OPCIONAL'}
+                </span>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const form = e.currentTarget;
+                  const input = form.elements.namedItem('pexelsKey') as HTMLInputElement | null;
+                  const val = input?.value.trim() ?? '';
+                  await patchQuiet(
+                    { connectors: { pexelsApiKey: val } },
+                    val ? 'Chave Pexels salva.' : 'Chave Pexels removida.'
+                  );
+                  if (input) input.value = '';
+                }}
+                className="flex gap-2"
+              >
+                <input
+                  name="pexelsKey"
+                  type="password"
+                  placeholder={settings.connectors.pexelsApiKey || 'Cole sua Pexels API key...'}
+                  className="rig-input flex-1 font-mono-tech text-xs"
+                />
+                <button type="submit" className="btn-tactile !py-1 !px-3 text-xs shrink-0">
+                  Salvar
+                </button>
+              </form>
+            </div>
           </div>
 
           {/* Hub MCP (Servidor Nativo + Clientes Externos) & Webhooks */}

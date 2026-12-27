@@ -259,6 +259,19 @@ function normalizeSkillPreset(raw: unknown): SkillPreset | null {
   ) {
     preset.cameraMove = src.cameraMove;
   }
+  if (typeof src.voiceEnhance === 'boolean') {
+    preset.voiceEnhance = src.voiceEnhance;
+  }
+  if (typeof src.autoReframe === 'boolean') {
+    preset.autoReframe = src.autoReframe;
+  }
+  if (
+    src.overlayEngine === 'auto' ||
+    src.overlayEngine === 'ass' ||
+    src.overlayEngine === 'commercial_png'
+  ) {
+    preset.overlayEngine = src.overlayEngine;
+  }
   if (
     typeof src.colorGrade === 'string' &&
     VALID_COLOR_GRADES.has(src.colorGrade as ColorGradePreset)

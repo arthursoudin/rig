@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { forgeSkillOnDemand, learnVideoStyleHabit } from '../agents/tools.js';
 import { MAX_UPLOAD_BYTES, resolveSafeStoragePath } from '../config.js';
 import { seedStarterSkills } from '../db/index.js';
+import { importBrollClip, searchBroll } from '../media/broll.js';
 import { generateThumbnail } from '../media/ffmpeg.js';
 import { generateDesignAsset } from '../media/flowStudio.js';
 import {
@@ -468,6 +469,54 @@ export function createLibraryRouter(deps: RouteDeps): Router {
         accentHex: parsed.accentHex,
       });
       res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/broll-search', async (req, res, next) => {
+    try {
+      const parsed = z
+        .object({
+          engine: engineSchema,
+          query: z.string().trim().max(120).default(''),
+          orientation: z.enum(['portrait', 'landscape', 'square']).optional(),
+          limit: z.number().int().min(1).max(20).optional(),
+        })
+        .parse(req.body);
+      const result = await searchBroll({
+        db: deps.db,
+        engine: parsed.engine,
+        query: parsed.query,
+        orientation: parsed.orientation,
+        limit: parsed.limit,
+      });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/broll-import', async (req, res, next) => {
+    try {
+      const parsed = z
+        .object({
+          engine: engineSchema,
+          title: z.string().trim().min(1).max(140),
+          downloadUrl: z.string().trim().url().max(600),
+          sourceId: z.string().trim().max(80).optional(),
+        })
+        .parse(req.body);
+      const item = await importBrollClip({
+        db: deps.db,
+        storageDir: deps.storageDir,
+        events: deps.events,
+        engine: parsed.engine,
+        title: parsed.title,
+        downloadUrl: parsed.downloadUrl,
+        sourceId: parsed.sourceId,
+      });
+      res.status(201).json({ ok: true, item });
     } catch (err) {
       next(err);
     }

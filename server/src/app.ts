@@ -20,6 +20,7 @@ import { createPreferencesRouter } from './routes/preferences.js';
 import { createQueueRouter } from './routes/queue.js';
 import { createSettingsRouter } from './routes/settings.js';
 import { createTimelinesRouter } from './routes/timelines.js';
+import { createTranscriptsRouter } from './routes/transcripts.js';
 import { createWorkflowsRouter } from './routes/workflows.js';
 import { EventBus } from './services/events.js';
 
@@ -97,6 +98,7 @@ export function createApp(options: CreateAppOptions): CreatedApp {
   app.use('/api/library', createLibraryRouter(deps));
   app.use('/api/memories', createMemoriesRouter(deps));
   app.use('/api/timelines', createTimelinesRouter(deps));
+  app.use('/api/transcripts', createTranscriptsRouter(deps));
   app.use('/api/preferences', createPreferencesRouter(deps));
   app.use('/api/workflows', createWorkflowsRouter(deps));
   app.use('/api/queue', createQueueRouter(deps));

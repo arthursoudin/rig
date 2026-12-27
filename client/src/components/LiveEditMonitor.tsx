@@ -3,7 +3,9 @@ import {
   Camera,
   Check,
   Copy,
+  Download,
   FolderOpen,
+  Scissors,
   Sparkles,
 } from 'lucide-react';
 import type {
@@ -11,16 +13,20 @@ import type {
   LiveRenderStage,
   MessageTask,
   PreviewMedia,
+  UiMode,
 } from '../api/client';
 
 interface LiveEditMonitorProps {
+  uiMode?: UiMode;
   liveRender: LiveRenderPayload | null;
   streamingTasks: MessageTask[] | null;
   previewMedia: PreviewMedia | null;
   originalUrl?: string | null;
   activeJobId?: string | null;
+  exportFcpxmlUrl?: string | null;
   capturingFrame?: boolean;
   onCaptureLastFrame?: (jobId: string) => Promise<void>;
+  onOpenTranscriptCutter?: () => void;
   onOpenLibraryModal: () => void;
   onToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
 }
@@ -84,13 +90,16 @@ function buildFlowPrompt(title: string, format: string, move?: string, grade?: s
 }
 
 export function LiveEditMonitor({
+  uiMode = 'simple',
   liveRender,
   streamingTasks,
   previewMedia,
   originalUrl,
   activeJobId,
+  exportFcpxmlUrl,
   capturingFrame = false,
   onCaptureLastFrame,
+  onOpenTranscriptCutter,
   onOpenLibraryModal,
   onToast,
 }: LiveEditMonitorProps) {
@@ -382,8 +391,32 @@ export function LiveEditMonitor({
           <div className="font-mono-tech text-[10px] text-mut">{previewMedia.subtitle}</div>
         )}
 
-        {/* Flow Studio Utility Strip */}
+        {/* Clean Action Strip: 1-click Cortar pelo Texto & Exportar FCPXML; Pro extras gated */}
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          {onOpenTranscriptCutter && !isImagePreview && (
+            <button
+              type="button"
+              onClick={onOpenTranscriptCutter}
+              className="btn-tactile !py-1 !px-2 text-[10px]"
+              title="Abrir editor clicável para cortar erros, muletas e repetições pelo texto"
+            >
+              <Scissors size={11} className="text-accent" />
+              <span>Cortar pelo Texto</span>
+            </button>
+          )}
+
+          {exportFcpxmlUrl && (
+            <a
+              href={exportFcpxmlUrl}
+              download
+              className="btn-tactile !py-1 !px-2 text-[10px] no-underline"
+              title="Exportar projeto editável FCPXML para DaVinci Resolve, Premiere ou Final Cut"
+            >
+              <Download size={11} />
+              <span>FCPXML</span>
+            </a>
+          )}
+
           {originalUrl && originalUrl !== previewMedia.url && (
             <div className="inline-flex rounded-[4px] border border-subtle bg-base p-0.5">
               <button
@@ -407,7 +440,7 @@ export function LiveEditMonitor({
             </div>
           )}
 
-          {activeJobId && onCaptureLastFrame && !isImagePreview && (
+          {uiMode === 'pro' && activeJobId && onCaptureLastFrame && !isImagePreview && (
             <button
               type="button"
               disabled={capturingFrame}
@@ -420,15 +453,17 @@ export function LiveEditMonitor({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => void handleCopyFlowPrompt()}
-            className="btn-tactile !py-1 !px-2 font-mono-tech text-[9px]"
-            title="Copiar prompt cinematográfico pronto para o Google Flow"
-          >
-            {copiedFlow ? <Check size={11} /> : <Copy size={11} />}
-            <span>{copiedFlow ? 'Copiado' : 'Prompt Flow'}</span>
-          </button>
+          {uiMode === 'pro' && (
+            <button
+              type="button"
+              onClick={() => void handleCopyFlowPrompt()}
+              className="btn-tactile !py-1 !px-2 font-mono-tech text-[9px]"
+              title="Copiar prompt cinematográfico pronto para o Google Flow"
+            >
+              {copiedFlow ? <Check size={11} /> : <Copy size={11} />}
+              <span>{copiedFlow ? 'Copiado' : 'Prompt Flow'}</span>
+            </button>
+          )}
         </div>
       </div>
     );
