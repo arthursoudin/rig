@@ -1,0 +1,33 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+
+# Runtime SQLite database (keep data/.gitkeep)
+data/*.sqlite
+data/*.sqlite-wal
+data/*.sqlite-shm
+data/*.db
+
+# Uploaded / rendered media files (keep .gitkeep)
+storage/uploads/*
+!storage/uploads/.gitkeep
+storage/clips/*
+!storage/clips/.gitkeep
+storage/exports/*
+!storage/exports/.gitkeep
+storage/assets/*
+!storage/assets/.gitkeep
+
+# OS & editor junk
+.DS_Store
+Thumbs.db

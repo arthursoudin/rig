@@ -1,0 +1,231 @@
+import type { StorageSubdir } from './config.js';
+
+export type EngineId = 'editor' | 'creator';
+
+export type EditorSubmode = 'shorts' | 'clipper' | 'long';
+export type CreatorSubmode = 'roblox' | 'animation_2d' | 'storytelling';
+export type SubmodeId = EditorSubmode | CreatorSubmode;
+
+export type EditorCategory = 'raw_videos' | 'generated_clips' | 'cut_skills';
+export type CreatorCategory = 'assets_gameplays' | 'voices' | 'styles' | 'creation_skills';
+export type LibraryCategory = EditorCategory | CreatorCategory;
+
+export type ThemeId = 'dark' | 'paper';
+export type AccentId = 'signal-orange' | 'tech-green' | 'cobalt-blue' | 'amber' | 'studio-red';
+
+export type MessageRole = 'user' | 'agent' | 'system';
+export type PlanStatus = 'pending' | 'approved' | 'rejected' | 'revised';
+export type RenderStatus = 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled';
+export type ReviewStatus = 'pending' | 'approved' | 'needs_revision';
+
+export interface EngineOption<T extends string> {
+  id: T;
+  label: string;
+}
+
+export interface EngineMetadata {
+  id: EngineId;
+  label: string;
+  submodes: ReadonlyArray<EngineOption<SubmodeId>>;
+  categories: ReadonlyArray<EngineOption<LibraryCategory>>;
+}
+
+export const ENGINE_CONFIG: Record<EngineId, EngineMetadata> = {
+  editor: {
+    id: 'editor',
+    label: 'Modo Editor',
+    submodes: [
+      { id: 'shorts', label: 'Editor Shorts' },
+      { id: 'clipper', label: 'Clipador' },
+      { id: 'long', label: 'Editor Longo' },
+    ],
+    categories: [
+      { id: 'raw_videos', label: 'Vídeos Brutos' },
+      { id: 'generated_clips', label: 'Clipes Gerados' },
+      { id: 'cut_skills', label: 'Skills de Corte' },
+    ],
+  },
+  creator: {
+    id: 'creator',
+    label: 'Modo Criador',
+    submodes: [
+      { id: 'roblox', label: 'Roblox / Gameplay' },
+      { id: 'animation_2d', label: 'Animação 2D' },
+      { id: 'storytelling', label: 'Storytelling' },
+    ],
+    categories: [
+      { id: 'assets_gameplays', label: 'Assets & Gameplays' },
+      { id: 'voices', label: 'Vozes' },
+      { id: 'styles', label: 'Estilos' },
+      { id: 'creation_skills', label: 'Skills de Criação' },
+    ],
+  },
+};
+
+export const CATEGORY_STORAGE_SUBDIR: Record<LibraryCategory, StorageSubdir> = {
+  raw_videos: 'uploads',
+  generated_clips: 'clips',
+  cut_skills: 'assets',
+  assets_gameplays: 'assets',
+  voices: 'assets',
+  styles: 'assets',
+  creation_skills: 'assets',
+};
+
+export const ACCENT_OPTIONS: ReadonlyArray<{ id: AccentId; label: string; hex: string }> = [
+  { id: 'signal-orange', label: 'Laranja Sinal', hex: '#E85D2A' },
+  { id: 'tech-green', label: 'Verde Técnico', hex: '#22C55E' },
+  { id: 'cobalt-blue', label: 'Azul Cobalto', hex: '#3B82F6' },
+  { id: 'amber', label: 'Âmbar', hex: '#F59E0B' },
+  { id: 'studio-red', label: 'Vermelho Estúdio', hex: '#EF4444' },
+];
+
+export const ENGINE_IDS = ['editor', 'creator'] as const;
+export const THEME_IDS = ['dark', 'paper'] as const;
+export const ACCENT_IDS = ['signal-orange', 'tech-green', 'cobalt-blue', 'amber', 'studio-red'] as const;
+
+export function isValidSubmodeForEngine(engine: EngineId, submode: string): submode is SubmodeId {
+  return ENGINE_CONFIG[engine].submodes.some((s) => s.id === submode);
+}
+
+export function isValidCategoryForEngine(engine: EngineId, category: string): category is LibraryCategory {
+  return ENGINE_CONFIG[engine].categories.some((c) => c.id === category);
+}
+
+export function getDefaultSubmode(engine: EngineId): SubmodeId {
+  return ENGINE_CONFIG[engine].submodes[0].id;
+}
+
+export interface Conversation {
+  id: string;
+  engine: EngineId;
+  title: string;
+  submode: SubmodeId;
+  created_at: string;
+  updated_at: string;
+  message_count?: number;
+}
+
+export interface MessageTask {
+  id: string;
+  label: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  detail?: string;
+}
+
+export interface Message {
+  id: string;
+  conversation_id: string;
+  role: MessageRole;
+  content: string;
+  tasks: MessageTask[] | null;
+  plan: unknown | null;
+  plan_status: PlanStatus | null;
+  created_at: string;
+}
+
+export interface Preference {
+  id: string;
+  conversation_id: string | null;
+  engine: EngineId;
+  key: string;
+  value: string;
+  updated_at: string;
+}
+
+export interface LibraryItem {
+  id: string;
+  engine: EngineId;
+  category: LibraryCategory;
+  name: string;
+  handle: string;
+  file_path: string | null;
+  file_url: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface WorkflowStep {
+  id?: string;
+  label: string;
+  tool?: string;
+  params?: Record<string, unknown>;
+}
+
+export interface Workflow {
+  id: string;
+  engine: EngineId;
+  name: string;
+  slash_command: string;
+  description: string;
+  steps: WorkflowStep[];
+  run_count: number;
+  avg_duration_sec: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RenderJob {
+  id: string;
+  conversation_id: string | null;
+  engine: EngineId;
+  title: string;
+  status: RenderStatus;
+  review_status: ReviewStatus;
+  progress: number;
+  input_path: string | null;
+  output_path: string | null;
+  output_url: string | null;
+  params: Record<string, unknown>;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ByoaProviderSetting {
+  enabled: boolean;
+  apiKey: string;
+  model: string;
+  baseUrl?: string;
+  configured?: boolean;
+}
+
+export interface SubagentSetting {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  capabilities: string[];
+}
+
+export interface TelegramSetting {
+  enabled: boolean;
+  botToken: string;
+  botUsername: string;
+  autoSendPreview: boolean;
+  allowSlashWorkflows: boolean;
+  configured?: boolean;
+}
+
+export interface ConnectorsSetting {
+  googleDrive: { enabled: boolean; folder: string };
+  youtube: { enabled: boolean; uploadAsDraft: boolean };
+  watchFolder: { enabled: boolean; path: string };
+  webhookUrl: string;
+}
+
+export interface RigSettings {
+  theme: ThemeId;
+  accent: AccentId;
+  active_engine: EngineId;
+  default_model: string;
+  byoa_providers: {
+    anthropic: ByoaProviderSetting;
+    gemini: ByoaProviderSetting;
+    openai: ByoaProviderSetting;
+    ollama: ByoaProviderSetting;
+  };
+  subagents: SubagentSetting[];
+  telegram: TelegramSetting;
+  connectors: ConnectorsSetting;
+}
