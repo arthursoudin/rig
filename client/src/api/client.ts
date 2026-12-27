@@ -1,6 +1,85 @@
 export type EngineId = 'editor' | 'creator';
 export type ThemeId = 'dark' | 'paper';
-export type AccentId = 'signal-orange' | 'tech-green' | 'cobalt-blue' | 'amber' | 'studio-red';
+export type AccentId =
+  | 'signal-orange'
+  | 'tech-green'
+  | 'cobalt-blue'
+  | 'amber'
+  | 'studio-red';
+
+export type PageId = 'workbench' | 'fluxos' | 'automacoes' | 'agentes';
+export type MessageRole = 'user' | 'agent' | 'system';
+export type PlanStatus = 'pending' | 'approved' | 'rejected' | 'revised';
+export type RenderStatus =
+  | 'queued'
+  | 'processing'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+export type ReviewStatus = 'pending' | 'approved' | 'needs_revision';
+
+export interface EngineOption {
+  id: string;
+  label: string;
+}
+
+export interface EngineMeta {
+  id: EngineId;
+  label: string;
+  submodes: EngineOption[];
+  categories: EngineOption[];
+}
+
+export const ENGINE_FALLBACK_META: Record<EngineId, EngineMeta> = {
+  editor: {
+    id: 'editor',
+    label: 'Modo Editor',
+    submodes: [
+      { id: 'shorts', label: 'Editor Shorts' },
+      { id: 'clipper', label: 'Clipador' },
+      { id: 'long', label: 'Editor Longo' },
+    ],
+    categories: [
+      { id: 'raw_videos', label: 'Vídeos Brutos' },
+      { id: 'generated_clips', label: 'Clipes Gerados' },
+      { id: 'cut_skills', label: 'Skills de Corte' },
+    ],
+  },
+  creator: {
+    id: 'creator',
+    label: 'Modo Criador',
+    submodes: [
+      { id: 'roblox', label: 'Roblox / Gameplay' },
+      { id: 'animation_2d', label: 'Animação 2D' },
+      { id: 'storytelling', label: 'Storytelling' },
+    ],
+    categories: [
+      { id: 'assets_gameplays', label: 'Assets & Gameplays' },
+      { id: 'voices', label: 'Vozes' },
+      { id: 'styles', label: 'Estilos' },
+      { id: 'creation_skills', label: 'Skills de Criação' },
+    ],
+  },
+};
+
+export const ACCENT_OPTIONS: ReadonlyArray<{
+  id: AccentId;
+  label: string;
+  hex: string;
+}> = [
+  { id: 'signal-orange', label: 'Laranja Sinal', hex: '#E85D2A' },
+  { id: 'tech-green', label: 'Verde Técnico', hex: '#22C55E' },
+  { id: 'cobalt-blue', label: 'Azul Cobalto', hex: '#3B82F6' },
+  { id: 'amber', label: 'Âmbar', hex: '#F59E0B' },
+  { id: 'studio-red', label: 'Vermelho Estúdio', hex: '#EF4444' },
+];
+
+export const MODEL_OPTIONS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'anthropic:claude-3-7-sonnet', label: 'Claude 3.7' },
+  { id: 'gemini:gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+  { id: 'openai:gpt-4.1', label: 'GPT-4.1' },
+  { id: 'ollama:qwen2.5', label: 'Local (Ollama)' },
+];
 
 export interface HealthResponse {
   ok: boolean;
@@ -31,15 +110,39 @@ export interface SystemStatusResponse {
     workflows: number;
     render_queue: number;
   };
-  engines: Record<
-    EngineId,
-    {
-      id: EngineId;
-      label: string;
-      submodes: Array<{ id: string; label: string }>;
-      categories: Array<{ id: string; label: string }>;
-    }
-  >;
+  engines: Record<EngineId, EngineMeta>;
+}
+
+export interface ByoaProviderSetting {
+  enabled: boolean;
+  apiKey: string;
+  model: string;
+  baseUrl?: string;
+  configured?: boolean;
+}
+
+export interface SubagentSetting {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  capabilities: string[];
+}
+
+export interface TelegramSetting {
+  enabled: boolean;
+  botToken: string;
+  botUsername: string;
+  autoSendPreview: boolean;
+  allowSlashWorkflows: boolean;
+  configured?: boolean;
+}
+
+export interface ConnectorsSetting {
+  googleDrive: { enabled: boolean; folder: string };
+  youtube: { enabled: boolean; uploadAsDraft: boolean };
+  watchFolder: { enabled: boolean; path: string };
+  webhookUrl: string;
 }
 
 export interface RigSettings {
@@ -47,30 +150,35 @@ export interface RigSettings {
   accent: AccentId;
   active_engine: EngineId;
   default_model: string;
-  byoa_providers: Record<
-    'anthropic' | 'gemini' | 'openai' | 'ollama',
-    { enabled: boolean; apiKey: string; model: string; baseUrl?: string; configured?: boolean }
-  >;
-  subagents: Array<{
-    id: string;
-    name: string;
-    description: string;
-    enabled: boolean;
-    capabilities: string[];
-  }>;
-  telegram: {
-    enabled: boolean;
-    botToken: string;
-    botUsername: string;
-    autoSendPreview: boolean;
-    allowSlashWorkflows: boolean;
-    configured?: boolean;
+  byoa_providers: {
+    anthropic: ByoaProviderSetting;
+    gemini: ByoaProviderSetting;
+    openai: ByoaProviderSetting;
+    ollama: ByoaProviderSetting;
   };
-  connectors: {
-    googleDrive: { enabled: boolean; folder: string };
-    youtube: { enabled: boolean; uploadAsDraft: boolean };
-    watchFolder: { enabled: boolean; path: string };
-    webhookUrl: string;
+  subagents: SubagentSetting[];
+  telegram: TelegramSetting;
+  connectors: ConnectorsSetting;
+}
+
+export interface SettingsPatch {
+  theme?: ThemeId;
+  accent?: AccentId;
+  active_engine?: EngineId;
+  default_model?: string;
+  byoa_providers?: {
+    anthropic?: Partial<ByoaProviderSetting>;
+    gemini?: Partial<ByoaProviderSetting>;
+    openai?: Partial<ByoaProviderSetting>;
+    ollama?: Partial<ByoaProviderSetting>;
+  };
+  subagents?: SubagentSetting[];
+  telegram?: Partial<TelegramSetting>;
+  connectors?: {
+    googleDrive?: Partial<ConnectorsSetting['googleDrive']>;
+    youtube?: Partial<ConnectorsSetting['youtube']>;
+    watchFolder?: Partial<ConnectorsSetting['watchFolder']>;
+    webhookUrl?: string;
   };
 }
 
@@ -82,6 +190,46 @@ export interface Conversation {
   created_at: string;
   updated_at: string;
   message_count?: number;
+}
+
+export interface MessageTask {
+  id: string;
+  label: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  detail?: string;
+}
+
+export interface EditPlanItem {
+  title: string;
+  start?: string;
+  end?: string;
+  format?: string;
+  notes?: string;
+}
+
+export interface EditPlan {
+  summary?: string;
+  items: EditPlanItem[];
+}
+
+export interface Message {
+  id: string;
+  conversation_id: string;
+  role: MessageRole;
+  content: string;
+  tasks: MessageTask[] | null;
+  plan: EditPlan | Record<string, unknown> | null;
+  plan_status: PlanStatus | null;
+  created_at: string;
+}
+
+export interface Preference {
+  id: string;
+  conversation_id: string | null;
+  engine: EngineId;
+  key: string;
+  value: string;
+  updated_at: string;
 }
 
 export interface LibraryItem {
@@ -96,13 +244,19 @@ export interface LibraryItem {
   created_at: string;
 }
 
-export interface Preference {
-  id: string;
-  conversation_id: string | null;
-  engine: EngineId;
-  key: string;
-  value: string;
-  updated_at: string;
+export interface LibraryListResponse {
+  items: LibraryItem[];
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
+export interface WorkflowStep {
+  id?: string;
+  label: string;
+  tool?: string;
+  params?: Record<string, unknown>;
 }
 
 export interface Workflow {
@@ -111,9 +265,11 @@ export interface Workflow {
   name: string;
   slash_command: string;
   description: string;
-  steps: Array<{ label: string; tool?: string }>;
+  steps: WorkflowStep[];
   run_count: number;
   avg_duration_sec: number | null;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface RenderJob {
@@ -121,14 +277,40 @@ export interface RenderJob {
   conversation_id: string | null;
   engine: EngineId;
   title: string;
-  status: 'queued' | 'processing' | 'completed' | 'failed' | 'cancelled';
-  review_status: 'pending' | 'approved' | 'needs_revision';
+  status: RenderStatus;
+  review_status: ReviewStatus;
   progress: number;
   input_path: string | null;
   output_path: string | null;
   output_url: string | null;
   params: Record<string, unknown>;
   error_message: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface QueueSummary {
+  total: number;
+  queued: number;
+  processing: number;
+  completed: number;
+  failed: number;
+  cancelled: number;
+}
+
+export interface ConversationDetailResponse {
+  conversation: Conversation;
+  messages: Message[];
+  preferences: Preference[];
+  queue: RenderJob[];
+}
+
+export interface PreviewMedia {
+  title: string;
+  url: string;
+  subtitle?: string;
+  handle?: string;
+  mimeType?: string;
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -149,21 +331,86 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const rigApi = {
   health: () => requestJson<HealthResponse>('/api/health'),
   systemStatus: () => requestJson<SystemStatusResponse>('/api/system/status'),
+
   getSettings: () => requestJson<RigSettings>('/api/settings'),
-  patchSettings: (patch: Partial<RigSettings>) =>
+  patchSettings: (patch: SettingsPatch) =>
     requestJson<RigSettings>('/api/settings', {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
+
   listConversations: (engine?: EngineId) =>
     requestJson<{ items: Conversation[] }>(
-      engine ? `/api/conversations?engine=${encodeURIComponent(engine)}` : '/api/conversations'
+      engine
+        ? `/api/conversations?engine=${encodeURIComponent(engine)}`
+        : '/api/conversations'
     ),
   createConversation: (payload: { engine: EngineId; title?: string; submode?: string }) =>
     requestJson<Conversation>('/api/conversations', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getConversation: (id: string) =>
+    requestJson<ConversationDetailResponse>(
+      `/api/conversations/${encodeURIComponent(id)}`
+    ),
+  updateConversation: (id: string, patch: { title?: string; submode?: string }) =>
+    requestJson<Conversation>(`/api/conversations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteConversation: (id: string) =>
+    requestJson<{ ok: boolean; id: string }>(
+      `/api/conversations/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+
+  listMessages: (conversationId: string) =>
+    requestJson<{ items: Message[] }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages`
+    ),
+  createMessage: (
+    conversationId: string,
+    payload: {
+      role: MessageRole;
+      content: string;
+      tasks?: MessageTask[] | null;
+      plan?: unknown | null;
+      plan_status?: PlanStatus | null;
+    },
+    signal?: AbortSignal
+  ) =>
+    requestJson<Message>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        signal,
+      }
+    ),
+  updateMessage: (
+    conversationId: string,
+    messageId: string,
+    patch: {
+      content?: string;
+      tasks?: MessageTask[] | null;
+      plan?: unknown | null;
+      plan_status?: PlanStatus | null;
+    }
+  ) =>
+    requestJson<Message>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    ),
+  deleteMessage: (conversationId: string, messageId: string) =>
+    requestJson<{ ok: boolean; id: string }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+      { method: 'DELETE' }
+    ),
+
   listLibrary: (params: {
     engine?: EngineId;
     category?: string;
@@ -177,22 +424,46 @@ export const rigApi = {
     if (params.q) qs.set('q', params.q);
     if (params.limit !== undefined) qs.set('limit', String(params.limit));
     if (params.offset !== undefined) qs.set('offset', String(params.offset));
-    return requestJson<{
-      items: LibraryItem[];
-      total: number;
-      limit: number;
-      offset: number;
-      hasMore: boolean;
-    }>(`/api/library?${qs.toString()}`);
+    return requestJson<LibraryListResponse>(`/api/library?${qs.toString()}`);
   },
+  createLibraryItem: (payload: {
+    engine: EngineId;
+    category: string;
+    name: string;
+    handle?: string;
+    metadata?: Record<string, unknown>;
+  }) =>
+    requestJson<LibraryItem>('/api/library', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   uploadLibraryFile: (formData: FormData) =>
     requestJson<LibraryItem>('/api/library/upload', {
       method: 'POST',
       body: formData,
     }),
-  listPreferences: (engine: EngineId, conversationId?: string) => {
+  updateLibraryItem: (
+    id: string,
+    patch: { name?: string; handle?: string; metadata?: Record<string, unknown> }
+  ) =>
+    requestJson<LibraryItem>(`/api/library/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteLibraryItem: (id: string) =>
+    requestJson<{ ok: boolean; id: string }>(
+      `/api/library/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+
+  listPreferences: (
+    engine: EngineId,
+    conversationId?: string,
+    scope?: 'merged' | 'global' | 'conversation' | 'all'
+  ) => {
     const qs = new URLSearchParams({ engine });
     if (conversationId) qs.set('conversationId', conversationId);
+    if (scope) qs.set('scope', scope);
     return requestJson<{ items: Preference[] }>(`/api/preferences?${qs.toString()}`);
   },
   putPreferences: (payload: {
@@ -204,24 +475,221 @@ export const rigApi = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
-  listWorkflows: (engine?: EngineId) =>
-    requestJson<{ items: Workflow[] }>(
-      engine ? `/api/workflows?engine=${encodeURIComponent(engine)}` : '/api/workflows'
+  patchPreference: (id: string, value: string) =>
+    requestJson<Preference>(`/api/preferences/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ value }),
+    }),
+  deletePreference: (id: string) =>
+    requestJson<{ ok: boolean; id: string }>(
+      `/api/preferences/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
     ),
-  listQueue: (conversationId?: string) =>
-    requestJson<{
-      items: RenderJob[];
-      summary: {
-        total: number;
-        queued: number;
-        processing: number;
-        completed: number;
-        failed: number;
-        cancelled: number;
-      };
-    }>(
-      conversationId
-        ? `/api/queue?conversationId=${encodeURIComponent(conversationId)}`
-        : '/api/queue'
+
+  listWorkflows: (engine?: EngineId, q?: string) => {
+    const qs = new URLSearchParams();
+    if (engine) qs.set('engine', engine);
+    if (q) qs.set('q', q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<{ items: Workflow[] }>(`/api/workflows${suffix}`);
+  },
+  createWorkflow: (payload: {
+    engine: EngineId;
+    name: string;
+    slash_command: string;
+    description?: string;
+    steps: WorkflowStep[];
+    avg_duration_sec?: number | null;
+  }) =>
+    requestJson<Workflow>('/api/workflows', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  createWorkflowFromConversation: (
+    conversationId: string,
+    payload?: { name?: string; slash_command?: string; description?: string }
+  ) =>
+    requestJson<Workflow>(
+      `/api/workflows/from-conversation/${encodeURIComponent(conversationId)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
+      }
+    ),
+  updateWorkflow: (
+    id: string,
+    patch: {
+      name?: string;
+      slash_command?: string;
+      description?: string;
+      steps?: WorkflowStep[];
+      run_count?: number;
+      avg_duration_sec?: number | null;
+    }
+  ) =>
+    requestJson<Workflow>(`/api/workflows/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteWorkflow: (id: string) =>
+    requestJson<{ ok: boolean; id: string }>(
+      `/api/workflows/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+
+  listQueue: (params?: {
+    conversationId?: string;
+    engine?: EngineId;
+    status?: RenderStatus;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.conversationId) qs.set('conversationId', params.conversationId);
+    if (params?.engine) qs.set('engine', params.engine);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<{ items: RenderJob[]; summary: QueueSummary }>(
+      `/api/queue${suffix}`
+    );
+  },
+  createQueueJob: (payload: {
+    conversation_id?: string | null;
+    engine?: EngineId;
+    title: string;
+    input_path?: string | null;
+    params?: Record<string, unknown>;
+  }) =>
+    requestJson<RenderJob>('/api/queue', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateQueueJob: (
+    id: string,
+    patch: {
+      title?: string;
+      status?: RenderStatus;
+      review_status?: ReviewStatus;
+      progress?: number;
+      output_path?: string | null;
+      params?: Record<string, unknown>;
+      error_message?: string | null;
+    }
+  ) =>
+    requestJson<RenderJob>(`/api/queue/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteQueueJob: (id: string) =>
+    requestJson<{ ok: boolean; id: string }>(
+      `/api/queue/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
     ),
 };
+
+export interface RigEventHandlers {
+  onSettingsUpdated?: (payload: RigSettings) => void;
+  onConversationUpdated?: (payload: unknown) => void;
+  onLibraryUpdated?: (payload: unknown) => void;
+  onPreferencesUpdated?: (payload: unknown) => void;
+  onQueueUpdated?: (payload: unknown) => void;
+  onConnectionChange?: (connected: boolean) => void;
+}
+
+export function subscribeEvents(handlers: RigEventHandlers): () => void {
+  const source = new EventSource('/api/events');
+
+  source.addEventListener('connected', () => {
+    handlers.onConnectionChange?.(true);
+  });
+
+  source.addEventListener('settings:updated', (event) => {
+    try {
+      const data = JSON.parse((event as MessageEvent).data) as RigSettings;
+      handlers.onSettingsUpdated?.(data);
+    } catch {
+      // Ignore malformed event payload
+    }
+  });
+
+  source.addEventListener('conversation:updated', (event) => {
+    try {
+      handlers.onConversationUpdated?.(JSON.parse((event as MessageEvent).data));
+    } catch {
+      handlers.onConversationUpdated?.(null);
+    }
+  });
+
+  source.addEventListener('library:updated', (event) => {
+    try {
+      handlers.onLibraryUpdated?.(JSON.parse((event as MessageEvent).data));
+    } catch {
+      handlers.onLibraryUpdated?.(null);
+    }
+  });
+
+  source.addEventListener('preferences:updated', (event) => {
+    try {
+      handlers.onPreferencesUpdated?.(JSON.parse((event as MessageEvent).data));
+    } catch {
+      handlers.onPreferencesUpdated?.(null);
+    }
+  });
+
+  source.addEventListener('queue:updated', (event) => {
+    try {
+      handlers.onQueueUpdated?.(JSON.parse((event as MessageEvent).data));
+    } catch {
+      handlers.onQueueUpdated?.(null);
+    }
+  });
+
+  source.onerror = () => {
+    handlers.onConnectionChange?.(false);
+  };
+
+  return () => {
+    source.close();
+  };
+}
+
+export function formatBytes(bytes: unknown): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export function formatDuration(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return '—';
+  if (seconds < 60) return `${Math.round(seconds)}s`;
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.round(seconds % 60);
+  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+}
+
+export function isVideoItem(item: LibraryItem): boolean {
+  const mime = typeof item.metadata.mimeType === 'string' ? item.metadata.mimeType : '';
+  const pathStr = (item.file_path || '').toLowerCase();
+  return (
+    mime.startsWith('video/') ||
+    /\.(mp4|webm|mov|mkv|avi)$/.test(pathStr)
+  );
+}
+
+export function isAudioItem(item: LibraryItem): boolean {
+  const mime = typeof item.metadata.mimeType === 'string' ? item.metadata.mimeType : '';
+  const pathStr = (item.file_path || '').toLowerCase();
+  return (
+    mime.startsWith('audio/') ||
+    /\.(mp3|wav|ogg|m4a|flac)$/.test(pathStr)
+  );
+}
+
+export function isImageItem(item: LibraryItem): boolean {
+  const mime = typeof item.metadata.mimeType === 'string' ? item.metadata.mimeType : '';
+  const pathStr = (item.file_path || '').toLowerCase();
+  return (
+    mime.startsWith('image/') ||
+    /\.(png|jpg|jpeg|webp|gif|svg)$/.test(pathStr)
+  );
+}

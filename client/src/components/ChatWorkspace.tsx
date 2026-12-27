@@ -1,0 +1,892 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeftRight,
+  BookmarkPlus,
+  Check,
+  CheckCircle2,
+  Circle,
+  Copy,
+  Edit3,
+  Paperclip,
+  RotateCcw,
+  Send,
+  Square,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {
+  MODEL_OPTIONS,
+  type Conversation,
+  type EditPlan,
+  type EditPlanItem,
+  type EngineId,
+  type EngineMeta,
+  type LibraryItem,
+  type Message,
+  type MessageTask,
+  type Workflow,
+} from '../api/client';
+
+interface ChatWorkspaceProps {
+  activeEngine: EngineId;
+  engineMeta: EngineMeta;
+  conversation: Conversation | null;
+  messages: Message[];
+  libraryItems: LibraryItem[];
+  workflows: Workflow[];
+  selectedModel: string;
+  draftText: string;
+  sending: boolean;
+  onDraftChange: (text: string) => void;
+  onSendMessage: (content: string) => Promise<void>;
+  onStopGenerating: () => void;
+  onChangeModel: (modelId: string) => void;
+  onChangeSubmode: (submodeId: string) => void;
+  onCycleSubmode: () => void;
+  onRenameConversation: (title: string) => Promise<void>;
+  onSaveConversationAsWorkflow: (payload: {
+    name: string;
+    slash_command: string;
+    description: string;
+  }) => Promise<void>;
+  onUpdateMessageContent: (messageId: string, content: string) => Promise<void>;
+  onDeleteMessage: (messageId: string) => Promise<void>;
+  onRegenerateMessage: (message: Message) => Promise<void>;
+  onApprovePlan: (message: Message, items: EditPlanItem[]) => Promise<void>;
+  onRevisePlan: (message: Message) => Promise<void>;
+  onUploadAttachment: (file: File) => Promise<void>;
+  onToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
+}
+
+function parsePlan(plan: Message['plan']): { summary?: string; items: EditPlanItem[] } | null {
+  if (!plan || typeof plan !== 'object') return null;
+  const candidate = plan as Partial<EditPlan> & {
+    clips?: EditPlanItem[];
+    scenes?: EditPlanItem[];
+  };
+  const items = Array.isArray(candidate.items)
+    ? candidate.items
+    : Array.isArray(candidate.clips)
+      ? candidate.clips
+      : Array.isArray(candidate.scenes)
+        ? candidate.scenes
+        : [];
+  if (items.length === 0) return null;
+  return {
+    summary: typeof candidate.summary === 'string' ? candidate.summary : undefined,
+    items,
+  };
+}
+
+function TaskStatusGlyph({ status }: { status: MessageTask['status'] }) {
+  if (status === 'completed') {
+    return <CheckCircle2 size={13} style={{ color: 'var(--status-ok)' }} className="shrink-0" />;
+  }
+  if (status === 'running') {
+    return (
+      <span
+        className="w-2.5 h-2.5 rounded-full pulse-dot inline-block shrink-0"
+        style={{ backgroundColor: 'var(--accent)' }}
+      />
+    );
+  }
+  if (status === 'failed') {
+    return <XCircle size={13} style={{ color: 'var(--status-err)' }} className="shrink-0" />;
+  }
+  return <Circle size={12} className="text-mut shrink-0" />;
+}
+
+const PLAN_STATUS_LABELS: Record<string, { label: string; color: string }> = {
+  pending: { label: 'Aguardando aprovação', color: 'var(--status-warn)' },
+  approved: { label: 'Aprovado e enfileirado', color: 'var(--status-ok)' },
+  revised: { label: 'Ajuste solicitado', color: 'var(--accent)' },
+  rejected: { label: 'Rejeitado', color: 'var(--status-err)' },
+};
+
+const QUICK_PROMPTS: Record<EngineId, string[]> = {
+  editor: [
+    'Analisar vídeo bruto e propor 3 Shorts 9:16 com legenda dinâmica',
+    '/podcast-shorts',
+    '/corte-limpo',
+  ],
+  creator: [
+    'Criar roteiro viral de 60s com voz TTS e gameplay Roblox',
+    '/roblox-story',
+  ],
+};
+
+export function ChatWorkspace({
+  activeEngine,
+  engineMeta,
+  conversation,
+  messages,
+  libraryItems,
+  workflows,
+  selectedModel,
+  draftText,
+  sending,
+  onDraftChange,
+  onSendMessage,
+  onStopGenerating,
+  onChangeModel,
+  onChangeSubmode,
+  onCycleSubmode,
+  onRenameConversation,
+  onSaveConversationAsWorkflow,
+  onUpdateMessageContent,
+  onDeleteMessage,
+  onRegenerateMessage,
+  onApprovePlan,
+  onRevisePlan,
+  onUploadAttachment,
+  onToast,
+}: ChatWorkspaceProps) {
+  const feedEndRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const attachInputRef = useRef<HTMLInputElement>(null);
+
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingMsgDraft, setEditingMsgDraft] = useState('');
+  const [showSaveFlow, setShowSaveFlow] = useState(false);
+  const [flowName, setFlowName] = useState('');
+  const [flowSlash, setFlowSlash] = useState('');
+  const [flowDesc, setFlowDesc] = useState('');
+  const [savingFlow, setSavingFlow] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(0);
+  const [autocompleteDismissed, setAutocompleteDismissed] = useState(false);
+
+  useEffect(() => {
+    feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, conversation?.id]);
+
+  useEffect(() => {
+    if (conversation) {
+      setTitleDraft(conversation.title);
+    }
+    setEditingTitle(false);
+    setShowSaveFlow(false);
+  }, [conversation?.id, conversation?.title]);
+
+  const activeSubmode =
+    conversation?.submode ?? engineMeta.submodes[0]?.id ?? '';
+
+  // Detect @ or / trigger at the end of draftText
+  const autocomplete = useMemo(() => {
+    if (autocompleteDismissed) return null;
+
+    if (draftText.startsWith('/') && !draftText.includes(' ') && !draftText.includes('\n')) {
+      const q = draftText.slice(1).toLowerCase();
+      const sorted = [...workflows].sort((a, b) => {
+        if (a.engine === activeEngine && b.engine !== activeEngine) return -1;
+        if (a.engine !== activeEngine && b.engine === activeEngine) return 1;
+        return a.slash_command.localeCompare(b.slash_command);
+      });
+      const filtered = sorted.filter(
+        (wf) =>
+          wf.slash_command.toLowerCase().includes(q) ||
+          wf.name.toLowerCase().includes(q)
+      );
+      return {
+        kind: 'workflow' as const,
+        title: 'Fluxos salvos (/)',
+        items: filtered.slice(0, 8),
+      };
+    }
+
+    const atMatch = /(^|\s)@([a-zA-Z0-9_-]*)$/.exec(draftText);
+    if (atMatch) {
+      const q = atMatch[2].toLowerCase();
+      const filtered = libraryItems.filter(
+        (item) =>
+          item.handle.toLowerCase().includes(q) ||
+          item.name.toLowerCase().includes(q)
+      );
+      return {
+        kind: 'library' as const,
+        title: `Biblioteca ${activeEngine === 'editor' ? 'Editor' : 'Criador'} (@)`,
+        items: filtered.slice(0, 8),
+      };
+    }
+
+    return null;
+  }, [draftText, workflows, libraryItems, activeEngine, autocompleteDismissed]);
+
+  useEffect(() => {
+    setActiveSuggestionIdx(0);
+  }, [autocomplete?.kind, autocomplete?.items.length]);
+
+  function applySuggestion(idx: number) {
+    if (!autocomplete || autocomplete.items.length === 0) return;
+    const clamped = Math.max(0, Math.min(idx, autocomplete.items.length - 1));
+    if (autocomplete.kind === 'workflow') {
+      const wf = autocomplete.items[clamped] as Workflow;
+      onDraftChange(`${wf.slash_command} `);
+    } else {
+      const item = autocomplete.items[clamped] as LibraryItem;
+      onDraftChange(
+        draftText.replace(/(^|\s)@([a-zA-Z0-9_-]*)$/, `$1@${item.handle} `)
+      );
+    }
+    textareaRef.current?.focus();
+  }
+
+  async function submitDraft() {
+    const trimmed = draftText.trim();
+    if (!trimmed || sending) return;
+    setAutocompleteDismissed(false);
+    await onSendMessage(trimmed);
+  }
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (autocomplete && autocomplete.items.length > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setActiveSuggestionIdx((prev) => (prev + 1) % autocomplete.items.length);
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setActiveSuggestionIdx(
+          (prev) => (prev - 1 + autocomplete.items.length) % autocomplete.items.length
+        );
+        return;
+      }
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+        event.preventDefault();
+        applySuggestion(activeSuggestionIdx);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setAutocompleteDismissed(true);
+        return;
+      }
+    }
+
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      void submitDraft();
+    }
+  }
+
+  async function handleCopy(message: Message) {
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopiedId(message.id);
+      onToast('Texto copiado.', 'info');
+      setTimeout(() => setCopiedId((prev) => (prev === message.id ? null : prev)), 1500);
+    } catch {
+      onToast('Não foi possível copiar.', 'error');
+    }
+  }
+
+  async function handleTitleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    const next = titleDraft.trim();
+    if (!next) {
+      setEditingTitle(false);
+      return;
+    }
+    await onRenameConversation(next);
+    setEditingTitle(false);
+  }
+
+  async function handleSaveFlowSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!flowName.trim() || !flowSlash.trim()) return;
+    setSavingFlow(true);
+    try {
+      await onSaveConversationAsWorkflow({
+        name: flowName.trim(),
+        slash_command: flowSlash.trim(),
+        description: flowDesc.trim(),
+      });
+      setShowSaveFlow(false);
+      setFlowName('');
+      setFlowSlash('');
+      setFlowDesc('');
+    } finally {
+      setSavingFlow(false);
+    }
+  }
+
+  async function handleAttachChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    await onUploadAttachment(file);
+  }
+
+  const submodeLabel =
+    engineMeta.submodes.find((s) => s.id === activeSubmode)?.label ?? activeSubmode;
+
+  return (
+    <div className="flex-1 flex flex-col min-w-0 bg-base h-full relative overflow-hidden">
+      {/* Compact Session Strip */}
+      <div className="h-10 px-3 sm:px-6 border-b border-subtle bg-panel/60 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          {conversation && editingTitle ? (
+            <form onSubmit={(e) => void handleTitleSubmit(e)} className="flex items-center gap-1.5">
+              <input
+                type="text"
+                autoFocus
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onBlur={() => void handleTitleSubmit({ preventDefault() {} } as React.FormEvent)}
+                className="rig-input !py-0.5 !px-2 text-xs w-44 sm:w-64"
+              />
+            </form>
+          ) : (
+            <button
+              type="button"
+              disabled={!conversation}
+              onClick={() => conversation && setEditingTitle(true)}
+              className="text-xs font-medium text-main truncate hover:text-accent cursor-pointer disabled:cursor-default bg-transparent border-0 p-0"
+              title={conversation ? 'Clique para renomear a conversa' : undefined}
+            >
+              {conversation
+                ? conversation.title
+                : `Nova Sessão — ${engineMeta.label}`}
+            </button>
+          )}
+          <span className="hidden sm:inline-flex font-mono-tech text-[10px] px-1.5 py-0.5 rounded border border-subtle bg-elevated text-sec shrink-0">
+            {submodeLabel}
+          </span>
+        </div>
+
+        {conversation && (
+          <button
+            type="button"
+            onClick={() => {
+              setFlowName(conversation.title);
+              setFlowSlash(
+                `/${conversation.title
+                  .normalize('NFD')
+                  .replace(/[\u0300-\u036f]/g, '')
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, '-')
+                  .replace(/^-+|-+$/g, '')
+                  .slice(0, 32) || 'meu-fluxo'}`
+              );
+              setShowSaveFlow((prev) => !prev);
+            }}
+            className="btn-tactile !py-1 !px-2 font-mono-tech text-[10px] shrink-0"
+            title="Salvar esta conversa como fluxo reutilizável (/)"
+          >
+            <BookmarkPlus size={12} />
+            <span className="hidden sm:inline">Salvar como Fluxo</span>
+          </button>
+        )}
+      </div>
+
+      {/* Inline Save-as-Workflow Bar */}
+      {showSaveFlow && conversation && (
+        <form
+          onSubmit={(e) => void handleSaveFlowSubmit(e)}
+          className="px-3 sm:px-6 py-2.5 border-b border-subtle bg-elevated flex flex-wrap items-center gap-2 shrink-0"
+        >
+          <input
+            type="text"
+            required
+            value={flowName}
+            onChange={(e) => setFlowName(e.target.value)}
+            placeholder="Nome do fluxo"
+            className="rig-input flex-1 min-w-[140px]"
+          />
+          <input
+            type="text"
+            required
+            value={flowSlash}
+            onChange={(e) => setFlowSlash(e.target.value)}
+            placeholder="/atalho"
+            className="rig-input font-mono-tech w-36"
+          />
+          <input
+            type="text"
+            value={flowDesc}
+            onChange={(e) => setFlowDesc(e.target.value)}
+            placeholder="Descrição (opcional)"
+            className="rig-input flex-1 min-w-[160px]"
+          />
+          <button type="submit" disabled={savingFlow} className="btn-accent !py-1.5">
+            {savingFlow ? 'Salvando...' : 'Salvar Fluxo'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowSaveFlow(false)}
+            className="btn-tactile !p-1.5"
+            aria-label="Cancelar"
+          >
+            <X size={13} />
+          </button>
+        </form>
+      )}
+
+      {/* Messages Feed */}
+      <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-5 space-y-5">
+        {messages.length === 0 ? (
+          <div className="max-w-xl mx-auto py-8 sm:py-14 space-y-5">
+            <div className="space-y-1.5">
+              <div className="font-mono-tech text-[11px] uppercase tracking-wider text-accent">
+                {engineMeta.label} // Pronto
+              </div>
+              <h2 className="text-lg font-semibold text-main tracking-tight">
+                {activeEngine === 'editor'
+                  ? 'Qual vídeo vamos cortar ou lapidar hoje?'
+                  : 'Qual vídeo vamos criar do zero hoje?'}
+              </h2>
+              <p className="text-xs text-sec leading-relaxed">
+                Use <span className="font-mono-tech px-1 py-0.5 rounded bg-elevated border border-subtle text-main">@</span> para puxar arquivos, vozes, estilos ou skills da biblioteca, e{' '}
+                <span className="font-mono-tech px-1 py-0.5 rounded bg-elevated border border-subtle text-main">/</span> para disparar um fluxo salvo. Todo plano passa pela sua aprovação antes de renderizar.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <div className="font-mono-tech text-[10px] uppercase text-mut">
+                Sugestões rápidas
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {QUICK_PROMPTS[activeEngine].map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => {
+                      onDraftChange(prompt);
+                      textareaRef.current?.focus();
+                    }}
+                    className="text-left px-3 py-2 rounded-[5px] border border-subtle bg-panel hover-elevated text-xs text-main cursor-pointer transition-colors"
+                  >
+                    <span className={prompt.startsWith('/') ? 'font-mono-tech text-accent' : ''}>
+                      {prompt}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+          messages.map((message) => {
+            const isUser = message.role === 'user';
+            const parsedPlan = parsePlan(message.plan);
+            const planBadge =
+              message.plan_status && PLAN_STATUS_LABELS[message.plan_status]
+                ? PLAN_STATUS_LABELS[message.plan_status]
+                : null;
+            const isEditing = editingMsgId === message.id;
+
+            return (
+              <article
+                key={message.id}
+                className={`group flex flex-col gap-1.5 max-w-3xl ${
+                  isUser ? 'ml-auto items-end' : 'mr-auto items-start w-full'
+                }`}
+              >
+                {/* Header — Strictly generic "Você" / "Agente" (no model brand) */}
+                <div className="flex items-center gap-2 px-0.5">
+                  <span
+                    className={`font-mono-tech text-[10px] uppercase font-semibold tracking-wider ${
+                      isUser ? 'text-accent' : 'text-sec'
+                    }`}
+                  >
+                    {isUser ? 'Você' : message.role === 'system' ? 'Sistema' : 'Agente'}
+                  </span>
+                  <span className="font-mono-tech text-[10px] text-mut">
+                    {new Date(message.created_at).toLocaleTimeString('pt-BR', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </div>
+
+                {/* Bubble / Block */}
+                <div
+                  className={`rounded-[6px] border px-3.5 py-2.5 text-sm leading-relaxed ${
+                    isUser
+                      ? 'border-accent/40 bg-accent-soft text-main max-w-[92%] sm:max-w-[82%]'
+                      : 'border-subtle bg-panel text-main w-full'
+                  }`}
+                >
+                  {/* Inline Tasks Block (inside Agent messages) */}
+                  {!isUser && message.tasks && message.tasks.length > 0 && (
+                    <div className="mb-3 rounded-[5px] border border-subtle bg-base/70 p-2.5 space-y-1.5">
+                      <div className="font-mono-tech text-[10px] uppercase text-mut">
+                        Etapas do fluxo / sub-agentes
+                      </div>
+                      {message.tasks.map((task) => (
+                        <div
+                          key={task.id}
+                          className="flex items-center justify-between gap-2 text-xs font-mono-tech"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <TaskStatusGlyph status={task.status} />
+                            <span
+                              className={
+                                task.status === 'completed'
+                                  ? 'text-main truncate'
+                                  : task.status === 'running'
+                                    ? 'text-accent truncate'
+                                    : 'text-sec truncate'
+                              }
+                            >
+                              {task.label}
+                            </span>
+                          </div>
+                          {task.detail && (
+                            <span className="text-[10px] text-mut shrink-0">
+                              {task.detail}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Message Body or Inline Editor */}
+                  {isEditing ? (
+                    <div className="space-y-2">
+                      <textarea
+                        rows={3}
+                        value={editingMsgDraft}
+                        onChange={(e) => setEditingMsgDraft(e.target.value)}
+                        className="rig-input w-full resize-y"
+                        autoFocus
+                      />
+                      <div className="flex items-center gap-2 justify-end">
+                        <button
+                          type="button"
+                          onClick={() => setEditingMsgId(null)}
+                          className="btn-tactile !py-1"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onUpdateMessageContent(message.id, editingMsgDraft);
+                            setEditingMsgId(null);
+                          }}
+                          className="btn-accent !py-1"
+                        >
+                          Salvar edição
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="whitespace-pre-wrap break-words text-[13px]">
+                      {message.content}
+                    </div>
+                  )}
+
+                  {/* Plan Approval Card */}
+                  {!isUser && parsedPlan && (
+                    <div className="mt-3 rounded-[5px] border border-strong bg-elevated overflow-hidden">
+                      <div className="px-3 py-2 border-b border-subtle flex items-center justify-between gap-2">
+                        <span className="font-mono-tech text-[10px] uppercase font-semibold text-main">
+                          Plano antes de renderizar
+                        </span>
+                        {planBadge && (
+                          <span
+                            className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded border border-subtle bg-panel"
+                            style={{ color: planBadge.color }}
+                          >
+                            {planBadge.label}
+                          </span>
+                        )}
+                      </div>
+
+                      {parsedPlan.summary && (
+                        <div className="px-3 pt-2 text-[11px] text-sec">
+                          {parsedPlan.summary}
+                        </div>
+                      )}
+
+                      <div className="p-2.5 space-y-1.5">
+                        {parsedPlan.items.map((item, idx) => (
+                          <div
+                            key={`${item.title}-${idx}`}
+                            className="px-2.5 py-2 rounded-[4px] border border-subtle bg-panel flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-medium text-main truncate">
+                                {idx + 1}. {item.title}
+                              </div>
+                              {item.notes && (
+                                <div className="text-[11px] text-sec mt-0.5">
+                                  {item.notes}
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 font-mono-tech text-[10px] text-sec shrink-0">
+                              {item.start && item.end && (
+                                <span className="px-1.5 py-0.5 rounded bg-elevated border border-subtle">
+                                  {item.start} - {item.end}
+                                </span>
+                              )}
+                              {item.format && (
+                                <span className="px-1.5 py-0.5 rounded bg-elevated border border-subtle text-accent">
+                                  {item.format}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {message.plan_status === 'pending' && (
+                        <div className="px-3 py-2 border-t border-subtle flex flex-wrap items-center gap-2 bg-panel/60">
+                          <button
+                            type="button"
+                            onClick={() => void onApprovePlan(message, parsedPlan.items)}
+                            className="btn-accent !py-1.5"
+                          >
+                            <Check size={13} />
+                            <span>Aprovar e Renderizar</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onRevisePlan(message)}
+                            className="btn-tactile !py-1.5"
+                          >
+                            <span>Pedir Ajuste</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Micro-buttons (Copiar, Editar, Refazer, Excluir) */}
+                {!isEditing && (
+                  <div className="flex items-center gap-1 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity px-0.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy(message)}
+                      className="p-1 rounded text-mut hover:text-main hover-elevated cursor-pointer"
+                      title="Copiar"
+                      aria-label="Copiar mensagem"
+                    >
+                      {copiedId === message.id ? <Check size={12} /> : <Copy size={12} />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingMsgId(message.id);
+                        setEditingMsgDraft(message.content);
+                      }}
+                      className="p-1 rounded text-mut hover:text-main hover-elevated cursor-pointer"
+                      title="Editar"
+                      aria-label="Editar mensagem"
+                    >
+                      <Edit3 size={12} />
+                    </button>
+                    {!isUser && (
+                      <button
+                        type="button"
+                        onClick={() => void onRegenerateMessage(message)}
+                        className="p-1 rounded text-mut hover:text-main hover-elevated cursor-pointer"
+                        title="Refazer"
+                        aria-label="Refazer resposta"
+                      >
+                        <RotateCcw size={12} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteMessage(message.id)}
+                      className="p-1 rounded text-mut hover:text-[var(--status-err)] hover-elevated cursor-pointer"
+                      title="Excluir"
+                      aria-label="Excluir mensagem"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                )}
+              </article>
+            );
+          })
+        )}
+        <div ref={feedEndRef} />
+      </div>
+
+      {/* Bottom Composer — Pure Chat Focus (No audio bar/timeline) */}
+      <div className="px-3 sm:px-6 pb-3 sm:pb-4 pt-2 border-t border-subtle bg-base shrink-0 relative">
+        {/* Autocomplete Popup (@ or /) */}
+        {autocomplete && (
+          <div
+            className="absolute bottom-full left-3 sm:left-6 right-3 sm:right-6 mb-2 max-h-56 overflow-y-auto rounded-[6px] border border-strong bg-panel p-1.5 z-30"
+            style={{ boxShadow: 'var(--shadow-popover)' }}
+          >
+            <div className="text-[10px] font-mono-tech uppercase text-mut px-2 py-1">
+              {autocomplete.title}
+            </div>
+            {autocomplete.items.length === 0 ? (
+              <div className="px-2 py-2 text-xs text-mut">
+                {autocomplete.kind === 'workflow'
+                  ? 'Nenhum fluxo correspondente.'
+                  : 'Nenhum item na biblioteca deste motor.'}
+              </div>
+            ) : (
+              <div className="space-y-0.5">
+                {autocomplete.items.map((entry, idx) => {
+                  const selected = idx === activeSuggestionIdx;
+                  if (autocomplete.kind === 'workflow') {
+                    const wf = entry as Workflow;
+                    return (
+                      <button
+                        key={wf.id}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          applySuggestion(idx);
+                        }}
+                        className={`w-full text-left px-2.5 py-1.5 rounded-[4px] flex items-center justify-between gap-2 text-xs cursor-pointer ${
+                          selected ? 'bg-accent-soft text-accent' : 'hover-elevated text-main'
+                        }`}
+                      >
+                        <div className="min-w-0 truncate">
+                          <span className="font-mono-tech font-semibold text-accent mr-2">
+                            {wf.slash_command}
+                          </span>
+                          <span className="text-main">{wf.name}</span>
+                        </div>
+                        <span className="font-mono-tech text-[10px] text-mut shrink-0">
+                          {wf.engine === 'editor' ? 'Editor' : 'Criador'}
+                        </span>
+                      </button>
+                    );
+                  }
+                  const item = entry as LibraryItem;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        applySuggestion(idx);
+                      }}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-[4px] flex items-center justify-between gap-2 text-xs cursor-pointer ${
+                        selected ? 'bg-accent-soft text-accent' : 'hover-elevated text-main'
+                      }`}
+                    >
+                      <div className="min-w-0 truncate">
+                        <span className="font-mono-tech font-semibold text-accent mr-2">
+                          @{item.handle}
+                        </span>
+                        <span className="text-main">{item.name}</span>
+                      </div>
+                      <span className="font-mono-tech text-[10px] text-mut shrink-0">
+                        {item.category}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Composer Card */}
+        <div className="rounded-[6px] border border-strong bg-panel focus-within:border-accent transition-colors">
+          <textarea
+            ref={textareaRef}
+            rows={2}
+            value={draftText}
+            onChange={(e) => {
+              setAutocompleteDismissed(false);
+              onDraftChange(e.target.value);
+            }}
+            onKeyDown={handleKeyDown}
+            placeholder="Descreva o que deseja editar ou criar... Use @ para biblioteca ou / para fluxos"
+            className="w-full bg-transparent px-3 pt-2.5 pb-1.5 text-sm text-main placeholder:text-[var(--text-muted)] focus:outline-none resize-none"
+          />
+
+          {/* Bottom Control Strip */}
+          <div className="px-2.5 py-2 border-t border-subtle flex flex-wrap items-center justify-between gap-2">
+            {/* Left Controls: Attach, Model, Submode */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                ref={attachInputRef}
+                type="file"
+                onChange={(e) => void handleAttachChange(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => attachInputRef.current?.click()}
+                className="btn-tactile !p-1.5"
+                title="Anexar vídeo ou arquivo na biblioteca"
+                aria-label="Anexar arquivo"
+              >
+                <Paperclip size={13} />
+              </button>
+
+              <select
+                value={selectedModel}
+                onChange={(e) => onChangeModel(e.target.value)}
+                aria-label="Selecionar modelo"
+                className="btn-tactile !py-1 !px-2 font-mono-tech text-[11px] focus:outline-none"
+              >
+                {MODEL_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    Modelo: {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={activeSubmode}
+                onChange={(e) => onChangeSubmode(e.target.value)}
+                aria-label="Selecionar submodo"
+                className="btn-tactile !py-1 !px-2 font-mono-tech text-[11px] focus:outline-none"
+              >
+                {engineMeta.submodes.map((sub) => (
+                  <option key={sub.id} value={sub.id}>
+                    Modo: {sub.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Right Controls: Quick Submode Cycle (⇄) + ENVIAR / PARAR */}
+            <div className="flex items-center gap-1.5 ml-auto">
+              <button
+                type="button"
+                onClick={onCycleSubmode}
+                className="btn-tactile !px-2 !py-1.5 font-mono-tech"
+                title="Alternar submodo rápido (⇄)"
+                aria-label="Alternar submodo"
+              >
+                <ArrowLeftRight size={13} />
+              </button>
+
+              {sending ? (
+                <button
+                  type="button"
+                  onClick={onStopGenerating}
+                  className="btn-tactile !py-1.5 !px-3 font-mono-tech text-[11px] !border-[var(--status-err)] !text-[var(--status-err)]"
+                >
+                  <Square size={11} />
+                  <span>PARAR</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!draftText.trim()}
+                  onClick={() => void submitDraft()}
+                  className="btn-accent !py-1.5 !px-3 font-mono-tech text-[11px]"
+                >
+                  <Send size={12} />
+                  <span>ENVIAR</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
