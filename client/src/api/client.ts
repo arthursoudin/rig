@@ -32,8 +32,41 @@ export type CaptionStyle =
   | 'kinetic_highlight'
   | 'pop_yellow'
   | 'clean';
+export type CaptionSize = 'sm' | 'md' | 'lg';
 export type ColorGradePreset = 'natural' | 'clean_punch' | 'film_warm' | 'moody_cinema';
 export type EditLevel = 'minimal' | 'moderate' | 'editorial' | 'dynamic';
+
+export interface LearnedStyleBlueprint {
+  styleKey: string;
+  name: string;
+  engine: EngineId;
+  sourceHandle?: string;
+  sourceItemId?: string;
+  metrics: {
+    durationSec: number;
+    width: number;
+    height: number;
+    aspect: '9:16' | '16:9' | '1:1' | 'original';
+    shotCutCount: number;
+    cutsPerMinute: number;
+    avgShotSec: number;
+    silenceCount: number;
+    silenceRatio: number;
+    avgLuma: number;
+    avgSaturation: number;
+    warmthBias: number;
+    meanVolumeDb: number | null;
+    maxVolumeDb: number | null;
+  };
+  subagentFindings: {
+    cuts: string;
+    effects: string;
+    audio: string;
+  };
+  suggestedPreset: Record<string, unknown>;
+  suggestedPrompt: string;
+  materializedSkillHandle?: string;
+}
 
 export interface MessageUsage {
   inputTokens: number;
@@ -346,6 +379,7 @@ export interface EditPlanItem {
   dynamicCaptions?: boolean;
   motionTheme?: MotionTheme;
   captionStyle?: CaptionStyle;
+  captionSize?: CaptionSize;
   colorGrade?: ColorGradePreset;
   punchInCuts?: boolean;
   fadeInOut?: boolean;
@@ -837,6 +871,40 @@ export const rigApi = {
     requestJson<{ ok: boolean; inserted: number }>('/api/library/seed-skills', {
       method: 'POST',
     }),
+
+  learnVideoStyle: (payload: {
+    engine: EngineId;
+    file_id?: string;
+    style_name?: string;
+    save_as_skill?: boolean;
+  }) =>
+    requestJson<{
+      ok: boolean;
+      blueprint: LearnedStyleBlueprint;
+      memory: MemoryItem;
+      skill: LibraryItem | null;
+    }>('/api/library/learn-video', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  forgeSkill: (payload: {
+    engine: EngineId;
+    name: string;
+    handle?: string;
+    description?: string;
+    source_memory_key?: string;
+    prompt?: string;
+    preset?: Record<string, unknown>;
+    conversation_id?: string;
+  }) =>
+    requestJson<{ ok: boolean; item: LibraryItem; reused?: boolean }>(
+      '/api/library/forge-skill',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 
   listMemories: (engine?: MemoryScope, category?: MemoryCategory, q?: string) => {
     const qs = new URLSearchParams();

@@ -5,6 +5,7 @@ import type Database from 'better-sqlite3';
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
+import { forgeSkillOnDemand, learnVideoStyleHabit } from '../agents/tools.js';
 import { MAX_UPLOAD_BYTES, resolveSafeStoragePath } from '../config.js';
 import { seedStarterSkills } from '../db/index.js';
 import { generateThumbnail } from '../media/ffmpeg.js';
@@ -32,6 +33,24 @@ const updateLibraryItemSchema = z.object({
   name: z.string().trim().min(1).max(200).optional(),
   handle: z.string().trim().min(1).max(120).optional(),
   metadata: z.record(z.unknown()).optional(),
+});
+
+const learnVideoSchema = z.object({
+  engine: engineSchema,
+  file_id: z.string().trim().max(160).optional(),
+  style_name: z.string().trim().max(120).optional(),
+  save_as_skill: z.boolean().optional(),
+});
+
+const forgeSkillSchema = z.object({
+  engine: engineSchema,
+  name: z.string().trim().min(1).max(120),
+  handle: z.string().trim().max(80).optional(),
+  description: z.string().trim().max(400).optional(),
+  source_memory_key: z.string().trim().max(120).optional(),
+  prompt: z.string().trim().max(600).optional(),
+  preset: z.record(z.unknown()).optional(),
+  conversation_id: z.string().trim().max(120).optional(),
 });
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -372,6 +391,53 @@ export function createLibraryRouter(deps: RouteDeps): Router {
       const inserted = seedStarterSkills(deps.db);
       deps.events.emit('library:updated', { action: 'seeded_skills', inserted });
       res.json({ ok: true, inserted });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/learn-video', async (req, res, next) => {
+    try {
+      const parsed = learnVideoSchema.parse(req.body);
+      const result = await learnVideoStyleHabit({
+        db: deps.db,
+        storageDir: deps.storageDir,
+        events: deps.events,
+        engine: parsed.engine,
+        fileId: parsed.file_id,
+        styleName: parsed.style_name,
+        saveAsSkill: parsed.save_as_skill === true,
+      });
+      if (!result.ok) {
+        res.status(404).json({ ok: false, error: result.error });
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/forge-skill', (req, res, next) => {
+    try {
+      const parsed = forgeSkillSchema.parse(req.body);
+      const result = forgeSkillOnDemand({
+        db: deps.db,
+        events: deps.events,
+        engine: parsed.engine,
+        name: parsed.name,
+        handle: parsed.handle,
+        description: parsed.description,
+        sourceMemoryKey: parsed.source_memory_key,
+        prompt: parsed.prompt,
+        preset: parsed.preset,
+        conversationId: parsed.conversation_id,
+      });
+      if (!result.ok) {
+        res.status(400).json({ ok: false, error: result.error });
+        return;
+      }
+      res.status(201).json(result);
     } catch (err) {
       next(err);
     }

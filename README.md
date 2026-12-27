@@ -22,6 +22,11 @@ Consulte a especificação completa em [docs/CONTEXTO_RIG.md](docs/CONTEXTO_RIG.
   - **FFmpeg Mais Rápido & Mais Humano:** Atalho lossless **stream-copy** (`encoder: 'copy'`) quando não há filtros/re-framing, modo **Rascunho 720p** (`draft` / `standard` / `master`), worker paralelo (`maxConcurrency`), cache LRU de `silencedetect`, jump cuts com **respiro natural** (`speechPadSec`) + micro-fades de 15ms sem estalo, `punchInCuts` (zoom alternado 1.07x exato em dimensões pares) e presets de cor (`natural`, `clean_punch`, `film_warm`, `moody_cinema`).
   - **12 Skills Calibradas (Sem Clichês):** 7 de edição (incluindo `edicao_invisivel` / Pouca Edição, `highlight_cirurgico` e `vlog_cinema`) + 5 de criação.
   - **Motor de Economia de Tokens:** 3 modos (`ultra_eco`, `balanced`, `quality`) com **Prompt Caching** Anthropic (`cache_control: ephemeral`), **pre-flight FFmpeg local** antes do LLM, **poda dinâmica de ferramentas** (`selectToolsForTurn`), compactação de histórico/saídas, **Zero-Token Fast-Path** (0 tokens em receitas 1-clique/fluxos no modo `ultra_eco`) e telemetria real de uso (`tok` / `% cache` / tempo) no cabeçalho genérico `Agente`.
+- [x] **Sub-Agentes Aprendizes, Skills Sob Demanda & Modo Preferências:**
+  - **6 Sub-Agentes:** os 3 de execução + **`Aprendiz de Cortes & Ritmo`** (`scene` + `silencedetect`), **`Aprendiz de Efeitos & Visual`** (`signalstats`) e **`Construtor de Skills (Sob Demanda)`** (`Lazy Forge`).
+  - **Aprender com Vídeo (`POST /api/library/learn-video`):** Extrai cadência, silêncios, luminância, saturação, temperatura e volume (0 tokens) e salva um hábito leve na **Memória Longa** sem poluir a biblioteca.
+  - **Skills Sob Demanda (`POST /api/library/forge-skill`):** A skill `@handle` só é materializada quando você clica em **Criar Skill** ou chama `@<habito>` no chat (Lazy Auto-Forge).
+  - **Modo Preferências Rápido (`/preferencias`):** Novo card para definir corte, legenda + tamanho (**`P / M / G`** -> escala real no `.ass`), visual e formato em 1 clique ou via checklist resumido de 4 linhas no chat.
 
 ## Estrutura do Monorepo
 

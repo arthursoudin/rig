@@ -86,6 +86,19 @@ export function selectToolsForTurn(
     ) {
       return false;
     }
+    if (
+      tool.name === 'learn_video_style' &&
+      (!ctx.hasVideo ||
+        !/(aprend|estud|analis|copi|imit|refer[eê]ncia|estilo|dna|sub-?agentes?)/i.test(lower))
+    ) {
+      return false;
+    }
+    if (
+      tool.name === 'forge_skill' &&
+      !/(skill|h[aá]bito|salvar\s+(estilo|jeito|receita|preset)|criar\s+skill|meu\s+jeito|prefer[eê]ncia|materializ)/i.test(lower)
+    ) {
+      return false;
+    }
 
     return true;
   });
@@ -100,10 +113,14 @@ export function buildStaticSystemPrompt(): string {
     'DIREÇÃO ANTI-SLOP (OBRIGATÓRIA):',
     '- NUNCA invente títulos clichês ("PRESTA ATENÇÃO", "ASSISTA ATÉ O FIM", "VOCÊ NÃO VAI ACREDITAR", "EDIÇÃO PROFISSIONAL"). Use títulos específicos do assunto real do vídeo.',
     '- NUNCA adicione blocos retos com borda, overlays ou legendas exageradas quando o usuário pedir pouca edição ou estilo natural.',
-    '- Respeite exatamente o motionTheme (none | kinetic_type | cinema_hairline | highlight_slash | broadcast_lower), colorGrade e editLevel da skill/pedido.',
+    '- Respeite exatamente o motionTheme (none | kinetic_type | cinema_hairline | highlight_slash | broadcast_lower), colorGrade, captionSize (sm|md|lg) e editLevel da skill/pedido.',
+    'MODO PREFERÊNCIAS RÁPIDO:',
+    '- Nunca faça várias rodadas de perguntas. Envie no máximo 1 checklist curto de 4 linhas (1. Corte, 2. Legenda + tamanho P/M/G, 3. Efeitos/cor, 4. Formato) e salve tudo de uma vez com save_preferences + remember_memory.',
+    'SKILLS SOB DEMANDA:',
+    '- Ao estudar um vídeo (learn_video_style), salve primeiro o hábito leve na memória; só chame forge_skill quando o usuário pedir/chamar a skill.',
     'REGRAS DE ECONOMIA E FLUXO:',
     '- Use diretamente os dados de pré-voo (duração, resolução, silêncios e biblioteca) sem chamar list_library ou detect_silence_and_hooks sem necessidade.',
-    '- NUNCA renderize direto: chame propose_edit_plan com title, start, end, format, notes e opções de craft (removeSilences, punchInCuts, motionTheme, captionStyle, colorGrade, normalizeAudio, keepOriginalAspect).',
+    '- NUNCA renderize direto: chame propose_edit_plan com title, start, end, format, notes e opções de craft (removeSilences, punchInCuts, motionTheme, captionStyle, captionSize, colorGrade, normalizeAudio, keepOriginalAspect).',
     '- Passe sempre handle ou library_item_id ao propor cortes sobre vídeo existente.',
   ].join('\n');
 }
@@ -132,7 +149,10 @@ export function buildDynamicTurnContext(input: DynamicTurnContextInput): string 
   if (input.memories.length > 0) {
     lines.push(
       `memorias:\n${input.memories
-        .map((m) => `- [${m.category}${m.pinned ? '*' : ''}] ${m.key}: ${m.content.slice(0, 140)}`)
+        .map((m) => {
+          const clean = m.content.replace(/\s*\[preset:\{.*$/s, '').trim();
+          return `- [${m.category}${m.pinned ? '*' : ''}] ${m.key}: ${clean.slice(0, 140)}`;
+        })
         .join('\n')}`
     );
   }
@@ -228,6 +248,14 @@ export function isDeterministicFastPathEligible(
   }
 ): boolean {
   if (!trimmed) return false;
+  // Fast summarized Preferences Mode triggers
+  if (/^(\/prefer[eê]ncias|modo prefer[eê]ncias|configurar meu jeito)\b/i.test(trimmed)) {
+    return true;
+  }
+  // 1-click Learn Video Style trigger
+  if (/^Aprender\s+estilo\s+d[eo]\s+@[a-z0-9_]+/i.test(trimmed)) {
+    return true;
+  }
   // Pure /workflow invocation without long custom prose
   if (ctx.hasWorkflow && trimmed.split(/\s+/).length <= 3) {
     return true;

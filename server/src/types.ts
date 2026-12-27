@@ -32,11 +32,13 @@ export type CaptionStyle =
   | 'kinetic_highlight'
   | 'pop_yellow'
   | 'clean';
+export type CaptionSize = 'sm' | 'md' | 'lg';
 export type ColorGradePreset = 'natural' | 'clean_punch' | 'film_warm' | 'moody_cinema';
 export type EditLevel = 'minimal' | 'moderate' | 'editorial' | 'dynamic';
 
 export const TOKEN_ECONOMY_MODES = ['ultra_eco', 'balanced', 'quality'] as const;
 export const RENDER_QUALITY_PRESETS = ['draft', 'standard', 'master'] as const;
+export const CAPTION_SIZES = ['sm', 'md', 'lg'] as const;
 
 export interface MessageUsage {
   inputTokens: number;
@@ -315,6 +317,7 @@ export interface ClipMotionOptions {
   dynamicCaptions?: boolean;
   motionTheme?: MotionTheme;
   captionStyle?: CaptionStyle;
+  captionSize?: CaptionSize;
   colorGrade?: ColorGradePreset;
   punchInCuts?: boolean;
   fadeInOut?: boolean;
@@ -328,6 +331,41 @@ export interface ClipMotionOptions {
   bgMusicPath?: string;
   bgMusicVolume?: number;
   voiceoverPath?: string;
+}
+
+export interface LearnedStyleBlueprint {
+  styleKey: string;
+  name: string;
+  engine: EngineId;
+  sourceHandle?: string;
+  sourceItemId?: string;
+  metrics: {
+    durationSec: number;
+    width: number;
+    height: number;
+    aspect: '9:16' | '16:9' | '1:1' | 'original';
+    shotCutCount: number;
+    cutsPerMinute: number;
+    avgShotSec: number;
+    silenceCount: number;
+    silenceRatio: number;
+    avgLuma: number;
+    avgSaturation: number;
+    warmthBias: number;
+    meanVolumeDb: number | null;
+    maxVolumeDb: number | null;
+  };
+  subagentFindings: {
+    cuts: string;
+    effects: string;
+    audio: string;
+  };
+  suggestedPreset: ClipMotionOptions & {
+    format?: '9:16' | '16:9' | '1:1';
+    editLevel?: EditLevel;
+  };
+  suggestedPrompt: string;
+  materializedSkillHandle?: string;
 }
 
 export interface RigSettings {

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  CaptionSize,
   CaptionStyle,
   MotionGraphicOverlay,
   MotionTheme,
@@ -14,6 +15,7 @@ export interface BuildMotionAssOptions {
   accentHex?: string;
   motionTheme?: MotionTheme;
   captionStyle?: CaptionStyle;
+  captionSize?: CaptionSize;
   fontFamily?: string;
   overlays?: MotionGraphicOverlay[];
   captions?: WordCaptionSegment[];
@@ -287,22 +289,24 @@ export function buildMotionGraphicsAss(options: BuildMotionAssOptions): string {
     accentHex = '#E85D2A',
     motionTheme = 'kinetic_type',
     captionStyle = 'editorial',
+    captionSize = 'md',
     fontFamily = 'Liberation Sans',
     overlays = [],
     captions = [],
   } = options;
 
   const isVertical = height > width;
+  const sizeScale = captionSize === 'sm' ? 0.82 : captionSize === 'lg' ? 1.22 : 1.0;
   const captionMarginV = isVertical ? 300 : 76;
   const kineticSize = isVertical ? 54 : 44;
   const cinemaSize = isVertical ? 52 : 42;
   const slashSize = isVertical ? 32 : 25;
   const broadcastSize = isVertical ? 38 : 30;
   const kickerSize = isVertical ? 22 : 17;
-  const capWhisperSize = isVertical ? 38 : 30;
-  const capKineticSize = isVertical ? 48 : 38;
-  const capEditorialSize = isVertical ? 50 : 40;
-  const capPopSize = isVertical ? 54 : 42;
+  const capWhisperSize = Math.round((isVertical ? 38 : 30) * sizeScale);
+  const capKineticSize = Math.round((isVertical ? 48 : 38) * sizeScale);
+  const capEditorialSize = Math.round((isVertical ? 50 : 40) * sizeScale);
+  const capPopSize = Math.round((isVertical ? 54 : 42) * sizeScale);
 
   const header = `[Script Info]
 Title: RIG Craft Motion

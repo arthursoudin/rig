@@ -66,7 +66,16 @@ export function readRawSettings(db: Database.Database): RigSettings {
       opencode: { ...DEFAULT_SETTINGS.byoa_providers.opencode, ...storedProviders.opencode },
       ollama: { ...DEFAULT_SETTINGS.byoa_providers.ollama, ...storedProviders.ollama },
     },
-    subagents: safeJsonParse(map.get('subagents'), DEFAULT_SETTINGS.subagents),
+    subagents: (() => {
+      const stored = safeJsonParse<RigSettings['subagents']>(
+        map.get('subagents'),
+        DEFAULT_SETTINGS.subagents
+      );
+      if (!Array.isArray(stored)) return [...DEFAULT_SETTINGS.subagents];
+      const existingIds = new Set(stored.map((s) => s.id));
+      const missing = DEFAULT_SETTINGS.subagents.filter((def) => !existingIds.has(def.id));
+      return missing.length > 0 ? [...stored, ...missing] : stored;
+    })(),
     telegram: { ...DEFAULT_SETTINGS.telegram, ...storedTelegram },
     connectors: {
       googleDrive: {

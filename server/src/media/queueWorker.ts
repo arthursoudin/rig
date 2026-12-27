@@ -7,6 +7,7 @@ import { resolveSafeStoragePath } from '../config.js';
 import type { EventBus } from '../services/events.js';
 import { readRawSettings } from '../services/settingsStore.js';
 import type {
+  CaptionSize,
   CaptionStyle,
   ColorGradePreset,
   EngineId,
@@ -438,6 +439,11 @@ export class RenderQueueWorker {
         validCapStyles.has(params.captionStyle as CaptionStyle)
           ? (params.captionStyle as CaptionStyle)
           : 'editorial';
+      const rawCaptionSize = params.captionSize;
+      const captionSize: CaptionSize =
+        rawCaptionSize === 'sm' || rawCaptionSize === 'md' || rawCaptionSize === 'lg'
+          ? rawCaptionSize
+          : 'md';
       const accentHex =
         typeof params.accentHex === 'string' && params.accentHex.trim()
           ? params.accentHex.trim()
@@ -478,6 +484,7 @@ export class RenderQueueWorker {
             accentHex,
             motionTheme,
             captionStyle,
+            captionSize,
             overlays,
             captions: dynamicCaptions ? captions : [],
           },
@@ -559,6 +566,7 @@ export class RenderQueueWorker {
         renderQuality,
         motionTheme,
         colorGrade,
+        captionSize,
         ...(thumbnailUrl ? { thumbnailUrl } : {}),
         ...(renderResult.warning ? { warning: renderResult.warning } : {}),
       };
@@ -608,6 +616,7 @@ export class RenderQueueWorker {
               renderQuality,
               motionTheme,
               colorGrade,
+              captionSize,
               ...(thumbnailUrl ? { thumbnailUrl } : {}),
               renderJobId: job.id,
             }),

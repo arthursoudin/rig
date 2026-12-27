@@ -10,6 +10,7 @@ import {
   Paperclip,
   RotateCcw,
   Send,
+  SlidersHorizontal,
   Square,
   Trash2,
   Upload,
@@ -18,11 +19,13 @@ import {
 } from 'lucide-react';
 import {
   MODEL_OPTIONS,
+  type CaptionSize,
   type Conversation,
   type EditPlan,
   type EditPlanItem,
   type EngineId,
   type EngineMeta,
+  type LearnedStyleBlueprint,
   type LibraryItem,
   type Message,
   type MessageTask,
@@ -34,6 +37,10 @@ import {
   type TokenEconomyMode,
   type Workflow,
 } from '../api/client';
+import {
+  PreferencesModeCard,
+  type PreferencesBatchPayload,
+} from './PreferencesModeCard';
 
 interface ChatWorkspaceProps {
   activeEngine: EngineId;
@@ -60,6 +67,17 @@ interface ChatWorkspaceProps {
     slash_command: string;
     description: string;
   }) => Promise<void>;
+  onSavePreferencesBatch: (prefs: PreferencesBatchPayload) => Promise<void>;
+  onLearnVideoStyle: (payload: {
+    file_id?: string;
+    style_name?: string;
+  }) => Promise<{ blueprint: LearnedStyleBlueprint } | null>;
+  onForgeSkill: (payload: {
+    name: string;
+    source_memory_key?: string;
+    preset?: Record<string, unknown>;
+    description?: string;
+  }) => Promise<LibraryItem | null>;
   onUpdateMessageContent: (messageId: string, content: string) => Promise<void>;
   onDeleteMessage: (messageId: string) => Promise<void>;
   onRegenerateMessage: (message: Message) => Promise<void>;
@@ -202,6 +220,9 @@ export function ChatWorkspace({
   onCycleSubmode,
   onRenameConversation,
   onSaveConversationAsWorkflow,
+  onSavePreferencesBatch,
+  onLearnVideoStyle,
+  onForgeSkill,
   onUpdateMessageContent,
   onDeleteMessage,
   onRegenerateMessage,
@@ -220,6 +241,7 @@ export function ChatWorkspace({
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editingMsgDraft, setEditingMsgDraft] = useState('');
   const [showSaveFlow, setShowSaveFlow] = useState(false);
+  const [showPrefsBar, setShowPrefsBar] = useState(false);
   const [flowName, setFlowName] = useState('');
   const [flowSlash, setFlowSlash] = useState('');
   const [flowDesc, setFlowDesc] = useState('');
@@ -489,30 +511,70 @@ export function ChatWorkspace({
           </span>
         </div>
 
-        {conversation && (
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => {
-              setFlowName(conversation.title);
-              setFlowSlash(
-                `/${conversation.title
-                  .normalize('NFD')
-                  .replace(/[\u0300-\u036f]/g, '')
-                  .toLowerCase()
-                  .replace(/[^a-z0-9]+/g, '-')
-                  .replace(/^-+|-+$/g, '')
-                  .slice(0, 32) || 'meu-fluxo'}`
-              );
-              setShowSaveFlow((prev) => !prev);
-            }}
-            className="btn-tactile !py-1 !px-2 font-mono-tech text-[10px] shrink-0"
-            title="Salvar esta conversa como fluxo reutilizável (/)"
+            onClick={() => setShowPrefsBar((prev) => !prev)}
+            className={`btn-tactile !py-1 !px-2 font-mono-tech text-[10px] shrink-0 ${
+              showPrefsBar ? '!border-accent !text-accent !bg-accent-soft' : ''
+            }`}
+            title="Abrir Modo Preferências rápido"
           >
-            <BookmarkPlus size={12} />
-            <span className="hidden sm:inline">Salvar como Fluxo</span>
+            <SlidersHorizontal size={12} />
+            <span className="hidden sm:inline">Preferências</span>
           </button>
-        )}
+
+          {conversation && (
+            <button
+              type="button"
+              onClick={() => {
+                setFlowName(conversation.title);
+                setFlowSlash(
+                  `/${conversation.title
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, '-')
+                    .replace(/^-+|-+$/g, '')
+                    .slice(0, 32) || 'meu-fluxo'}`
+                );
+                setShowSaveFlow((prev) => !prev);
+              }}
+              className="btn-tactile !py-1 !px-2 font-mono-tech text-[10px] shrink-0"
+              title="Salvar esta conversa como fluxo reutilizável (/)"
+            >
+              <BookmarkPlus size={12} />
+              <span className="hidden sm:inline">Salvar como Fluxo</span>
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* Collapsible Fast Preferences Mode Bar */}
+      {showPrefsBar && (
+        <div className="px-3 sm:px-6 py-2.5 border-b border-subtle bg-elevated/80 shrink-0">
+          <PreferencesModeCard
+            activeEngine={activeEngine}
+            libraryItems={libraryItems}
+            compact
+            onSavePreferencesBatch={async (prefs) => {
+              await onSavePreferencesBatch(prefs);
+              setShowPrefsBar(false);
+            }}
+            onStartPreferencesChat={() => {
+              setShowPrefsBar(false);
+              void onSendMessage('/preferencias');
+            }}
+            onLearnVideoStyle={onLearnVideoStyle}
+            onForgeSkill={onForgeSkill}
+            onUseHandle={(handle) => {
+              onDraftChange(`@${handle} `);
+              setShowPrefsBar(false);
+              textareaRef.current?.focus();
+            }}
+          />
+        </div>
+      )}
 
       {/* Inline Save-as-Workflow Bar */}
       {showSaveFlow && conversation && (
@@ -560,7 +622,7 @@ export function ChatWorkspace({
       {/* Messages Feed */}
       <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-5 space-y-5">
         {messages.length === 0 ? (
-          <div className="max-w-2xl mx-auto py-6 sm:py-10 space-y-6">
+          <div className="max-w-3xl mx-auto py-6 sm:py-8 space-y-5">
             <div className="space-y-1.5">
               <div className="font-mono-tech text-[11px] uppercase tracking-wider text-accent">
                 {engineMeta.label} // Pronto
@@ -571,11 +633,25 @@ export function ChatWorkspace({
                   : 'Qual vídeo vamos criar do zero hoje?'}
               </h2>
               <p className="text-xs text-sec leading-relaxed">
-                Arraste um vídeo aqui, clique em uma receita pronta ou use{' '}
+                Arraste um vídeo aqui, configure seu jeito no Modo Preferências ou use{' '}
                 <span className="font-mono-tech px-1 py-0.5 rounded bg-elevated border border-subtle text-main">@</span> e{' '}
                 <span className="font-mono-tech px-1 py-0.5 rounded bg-elevated border border-subtle text-main">/</span>. Todo plano passa pela sua aprovação antes de renderizar.
               </p>
             </div>
+
+            {/* New Cards: Modo Preferências & Aprender com Vídeo (Sub-Agentes) */}
+            <PreferencesModeCard
+              activeEngine={activeEngine}
+              libraryItems={libraryItems}
+              onSavePreferencesBatch={onSavePreferencesBatch}
+              onStartPreferencesChat={() => void onSendMessage('/preferencias')}
+              onLearnVideoStyle={onLearnVideoStyle}
+              onForgeSkill={onForgeSkill}
+              onUseHandle={(handle) => {
+                onDraftChange(`Aplique @${handle} neste vídeo e monte o plano.`);
+                textareaRef.current?.focus();
+              }}
+            />
 
             {/* 3-step layperson guide */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1013,6 +1089,30 @@ export function ChatWorkspace({
                               }));
                             },
                           },
+                          ...(captionsMode !== 'off'
+                            ? [
+                                {
+                                  key: 'caption-size',
+                                  label: `Tam: ${
+                                    first.captionSize === 'sm'
+                                      ? 'P'
+                                      : first.captionSize === 'lg'
+                                        ? 'G'
+                                        : 'M'
+                                  }`,
+                                  active: true,
+                                  onClick: () => {
+                                    const cur: CaptionSize = first.captionSize ?? 'md';
+                                    const next: CaptionSize =
+                                      cur === 'sm' ? 'md' : cur === 'md' ? 'lg' : 'sm';
+                                    return parsedPlan.items.map((it) => ({
+                                      ...it,
+                                      captionSize: next,
+                                    }));
+                                  },
+                                },
+                              ]
+                            : []),
                           {
                             key: 'color-grade',
                             label: `Look: ${COLOR_GRADE_LABELS[currentGrade]}`,

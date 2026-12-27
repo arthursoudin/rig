@@ -10,13 +10,24 @@ import {
   isFfmpegAvailable,
   probeMedia,
 } from '../media/ffmpeg.js';
+import {
+  analyzeVideoStyle,
+  formatLearnedStyleMemory,
+  parseLearnedStylePreset,
+  preferencesToPreset,
+} from '../media/styleAnalyzer.js';
 import { generateTtsAudio } from '../media/tts.js';
 import { transcribeAudio, type WhisperTranscriptSegment } from '../media/whisper.js';
 import type { EventBus } from '../services/events.js';
 import { readRawSettings } from '../services/settingsStore.js';
 import type {
+  CaptionSize,
   ClipMotionOptions,
+  EditLevel,
   EngineId,
+  LearnedStyleBlueprint,
+  LibraryCategory,
+  LibraryItem,
   MemoryCategory,
   MemoryScope,
   MotionGraphicOverlay,
@@ -81,7 +92,7 @@ export const RIG_TOOL_DEFINITIONS: ReadonlyArray<RigToolDefinition> = [
         clips_or_scenes: {
           type: 'array',
           description:
-            'Itens com title, start, end, format, notes, handle/library_item_id, removeSilences, punchInCuts, motionTheme, captionStyle, colorGrade, normalizeAudio, keepOriginalAspect.',
+            'Itens com title, start, end, format, notes, handle/library_item_id, removeSilences, punchInCuts, motionTheme, captionStyle, captionSize (sm|md|lg), colorGrade, normalizeAudio, keepOriginalAspect.',
         },
       },
       required: ['clips_or_scenes'],
@@ -173,6 +184,36 @@ export const RIG_TOOL_DEFINITIONS: ReadonlyArray<RigToolDefinition> = [
       required: ['text'],
     },
   },
+  {
+    name: 'learn_video_style',
+    description:
+      'Analisa vídeo via sub-agentes FFmpeg (cortes, efeitos, áudio) e salva hábito leve na memória sem criar skill até ser chamada.',
+    parameters: {
+      type: 'object',
+      properties: {
+        file_id: { type: 'string', description: 'ID ou @handle do vídeo.' },
+        style_name: { type: 'string', description: 'Nome opcional do hábito.' },
+        save_as_skill: { type: 'boolean', description: 'Criar @skill agora? Padrão false.' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'forge_skill',
+    description:
+      'Materializa uma @skill sob demanda a partir de hábito na memória, preferências atuais ou preset.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Nome da skill.' },
+        handle: { type: 'string', description: 'Atalho @handle opcional.' },
+        description: { type: 'string', description: 'Descrição curta.' },
+        source_memory_key: { type: 'string', description: 'Chave de hábito salvo em memórias.' },
+        preset: { type: 'object', description: 'Preset opcional.' },
+      },
+      required: ['name'],
+    },
+  },
 ];
 
 export interface ProposedPlanItem extends ClipMotionOptions {
@@ -260,6 +301,299 @@ function safeJson<T>(raw: string | null | undefined, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function normalizeSkillHandle(raw: string): string {
+  const cleaned = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/^@+/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64);
+  return cleaned || 'skill';
+}
+
+function ensureUniqueSkillHandle(
+  db: Database.Database,
+  engine: EngineId,
+  base: string
+): string {
+  const root = normalizeSkillHandle(base);
+  const existsStmt = db.prepare(`SELECT 1 FROM library_items WHERE engine = ? AND handle = ?`);
+  if (!existsStmt.get(engine, root)) return root;
+  let suffix = 2;
+  while (suffix < 1000) {
+    const candidate = `${root}_${suffix}`;
+    if (!existsStmt.get(engine, candidate)) return candidate;
+    suffix += 1;
+  }
+  return `${root}_${Date.now()}`;
+}
+
+export interface ForgeSkillInput {
+  db: Database.Database;
+  events: EventBus;
+  engine: EngineId;
+  name: string;
+  handle?: string;
+  description?: string;
+  sourceMemoryKey?: string;
+  prompt?: string;
+  preset?: Record<string, unknown>;
+  conversationId?: string;
+}
+
+export function forgeSkillOnDemand(
+  input: ForgeSkillInput
+): { ok: true; item: LibraryItem; reused?: boolean } | { ok: false; error: string } {
+  const cleanName = input.name.trim().slice(0, 120);
+  if (!cleanName) {
+    return { ok: false, error: 'Informe um nome para criar a skill sob demanda.' };
+  }
+
+  const category: LibraryCategory =
+    input.engine === 'editor' ? 'cut_skills' : 'creation_skills';
+
+  let resolvedPreset: ClipMotionOptions & { format?: string; editLevel?: EditLevel } = {};
+  let resolvedDesc = input.description?.trim() || '';
+  let resolvedPrompt = input.prompt?.trim() || '';
+
+  if (input.sourceMemoryKey?.trim()) {
+    const memKey = input.sourceMemoryKey.trim().replace(/^@+/, '');
+    const memRow = input.db
+      .prepare(
+        `SELECT key, content FROM memories
+         WHERE engine IN (?, 'global') AND (LOWER(key) = ? OR LOWER(key) = ?)
+         ORDER BY CASE WHEN engine = ? THEN 0 ELSE 1 END, updated_at DESC
+         LIMIT 1`
+      )
+      .get(
+        input.engine,
+        memKey.toLowerCase(),
+        `estilo_${memKey.toLowerCase()}`,
+        input.engine
+      ) as { key: string; content: string } | undefined;
+
+    if (memRow) {
+      const parsed = parseLearnedStylePreset(memRow.content);
+      if (parsed) resolvedPreset = { ...parsed };
+      if (!resolvedDesc) {
+        resolvedDesc = memRow.content.replace(/\s*\[preset:\{.*$/s, '').trim().slice(0, 220);
+      }
+      if (!resolvedPrompt) {
+        resolvedPrompt = `Aplicar hábito aprendido ${memRow.key}: ${resolvedDesc}`;
+      }
+
+      // Reuse already-materialized skill if exact handle matches this memory key
+      const desiredHandle = normalizeSkillHandle(input.handle || memRow.key);
+      const existingByHandle = input.db
+        .prepare(
+          `SELECT * FROM library_items
+           WHERE engine = ? AND LOWER(handle) = ?
+             AND category IN ('cut_skills', 'creation_skills', 'styles')`
+        )
+        .get(input.engine, desiredHandle) as LibraryRow | undefined;
+      if (existingByHandle) {
+        return {
+          ok: true,
+          reused: true,
+          item: {
+            id: existingByHandle.id,
+            engine: existingByHandle.engine,
+            category: existingByHandle.category as LibraryCategory,
+            name: existingByHandle.name,
+            handle: existingByHandle.handle,
+            file_path: existingByHandle.file_path,
+            file_url: existingByHandle.file_path ? `/api/library/${existingByHandle.id}/file` : null,
+            metadata: safeJson<Record<string, unknown>>(existingByHandle.metadata_json, {}),
+            created_at: existingByHandle.created_at,
+          },
+        };
+      }
+    }
+  }
+
+  if (Object.keys(resolvedPreset).length === 0 && input.preset && typeof input.preset === 'object') {
+    resolvedPreset = { ...(input.preset as ClipMotionOptions & { format?: string; editLevel?: EditLevel }) };
+  }
+
+  if (Object.keys(resolvedPreset).length === 0) {
+    const prefRows = input.conversationId
+      ? (input.db
+          .prepare(
+            `SELECT key, value FROM preferences
+             WHERE engine = ? AND (conversation_id = ? OR conversation_id IS NULL)
+             ORDER BY CASE WHEN conversation_id IS NULL THEN 0 ELSE 1 END`
+          )
+          .all(input.engine, input.conversationId) as Array<{ key: string; value: string }>)
+      : (input.db
+          .prepare(
+            `SELECT key, value FROM preferences WHERE engine = ? ORDER BY updated_at DESC`
+          )
+          .all(input.engine) as Array<{ key: string; value: string }>);
+    resolvedPreset = preferencesToPreset(prefRows);
+  }
+
+  const editLevel: EditLevel = resolvedPreset.editLevel ?? 'moderate';
+  if (!resolvedDesc) {
+    resolvedDesc = `Skill criada sob demanda (${editLevel}) a partir das suas preferências/hábitos.`;
+  }
+  if (!resolvedPrompt) {
+    resolvedPrompt = `Aplicar skill "${cleanName}" (${editLevel}): respeitar motionTheme=${resolvedPreset.motionTheme ?? 'none'}, colorGrade=${resolvedPreset.colorGrade ?? 'natural'}${resolvedPreset.captionSize ? `, legenda ${resolvedPreset.captionSize}` : ''}.`;
+  }
+
+  const id = crypto.randomUUID();
+  const handle = ensureUniqueSkillHandle(
+    input.db,
+    input.engine,
+    input.handle || input.sourceMemoryKey || cleanName
+  );
+  const now = new Date().toISOString();
+  const metadata = {
+    description: resolvedDesc,
+    beginnerLabel: cleanName,
+    editLevel,
+    prompt: resolvedPrompt,
+    preset: resolvedPreset,
+    forgedOnDemand: true,
+    ...(input.sourceMemoryKey ? { sourceMemoryKey: input.sourceMemoryKey } : {}),
+  };
+
+  input.db
+    .prepare(
+      `INSERT INTO library_items (id, engine, category, name, handle, file_path, metadata_json, created_at)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`
+    )
+    .run(id, input.engine, category, cleanName, handle, JSON.stringify(metadata), now);
+
+  const item: LibraryItem = {
+    id,
+    engine: input.engine,
+    category,
+    name: cleanName,
+    handle,
+    file_path: null,
+    file_url: null,
+    metadata,
+    created_at: now,
+  };
+  input.events.emit('library:updated', { action: 'skill_forged', item });
+  return { ok: true, item };
+}
+
+export interface LearnVideoStyleInput {
+  db: Database.Database;
+  storageDir: string;
+  events: EventBus;
+  engine: EngineId;
+  fileId?: string;
+  styleName?: string;
+  saveAsSkill?: boolean;
+  signal?: AbortSignal;
+}
+
+export async function learnVideoStyleHabit(input: LearnVideoStyleInput): Promise<
+  | {
+      ok: true;
+      blueprint: LearnedStyleBlueprint;
+      memory: {
+        id: string;
+        engine: MemoryScope;
+        category: MemoryCategory;
+        key: string;
+        content: string;
+        source: string;
+        pinned: boolean;
+      };
+      skill: LibraryItem | null;
+    }
+  | { ok: false; error: string }
+> {
+  const item =
+    resolveLibraryItem(input.db, input.engine, input.fileId) ??
+    resolveLatestVideo(input.db, input.engine);
+
+  if (!item || !item.file_path) {
+    return { ok: false, error: 'Nenhum vídeo encontrado na biblioteca para analisar.' };
+  }
+
+  const fullPath = resolveSafeStoragePath(input.storageDir, item.file_path);
+  if (!fullPath || !fs.existsSync(fullPath)) {
+    return { ok: false, error: 'Arquivo físico do vídeo ausente no disco.' };
+  }
+
+  const blueprint = await analyzeVideoStyle(fullPath, {
+    signal: input.signal,
+    styleName: input.styleName,
+    engine: input.engine,
+    sourceHandle: item.handle,
+    sourceItemId: item.id,
+  });
+
+  const memContent = formatLearnedStyleMemory(blueprint);
+  const now = new Date().toISOString();
+  const existing = input.db
+    .prepare(`SELECT id, pinned FROM memories WHERE engine = ? AND key = ?`)
+    .get(input.engine, blueprint.styleKey) as { id: string; pinned: number } | undefined;
+
+  let memoryId: string;
+  if (existing) {
+    memoryId = existing.id;
+    input.db
+      .prepare(
+        `UPDATE memories SET category = 'style', content = ?, source = 'subagent:style-learner', updated_at = ? WHERE id = ?`
+      )
+      .run(memContent, now, memoryId);
+  } else {
+    memoryId = crypto.randomUUID();
+    input.db
+      .prepare(
+        `INSERT INTO memories (id, engine, category, key, content, source, pinned, created_at, updated_at, last_used_at)
+         VALUES (?, ?, 'style', ?, ?, 'subagent:style-learner', 0, ?, ?, NULL)`
+      )
+      .run(memoryId, input.engine, blueprint.styleKey, memContent, now, now);
+  }
+
+  input.events.emit('memories:updated', {
+    action: existing ? 'updated' : 'created',
+    id: memoryId,
+  });
+
+  let forgedSkill: LibraryItem | null = null;
+  if (input.saveAsSkill) {
+    const forged = forgeSkillOnDemand({
+      db: input.db,
+      events: input.events,
+      engine: input.engine,
+      name: blueprint.name,
+      handle: blueprint.styleKey,
+      description: `${blueprint.subagentFindings.cuts} | ${blueprint.subagentFindings.effects}`,
+      sourceMemoryKey: blueprint.styleKey,
+      prompt: blueprint.suggestedPrompt,
+      preset: blueprint.suggestedPreset as Record<string, unknown>,
+    });
+    if (forged.ok) {
+      forgedSkill = forged.item;
+      blueprint.materializedSkillHandle = forged.item.handle;
+    }
+  }
+
+  return {
+    ok: true,
+    blueprint,
+    memory: {
+      id: memoryId,
+      engine: input.engine,
+      category: 'style',
+      key: blueprint.styleKey,
+      content: memContent,
+      source: 'subagent:style-learner',
+      pinned: existing ? existing.pinned === 1 : false,
+    },
+    skill: forgedSkill,
+  };
 }
 
 export async function executeRigTool(
@@ -580,6 +914,11 @@ export async function executeRigTool(
             entry.captionStyle === 'pop_yellow' ||
             entry.captionStyle === 'clean'
               ? { captionStyle: entry.captionStyle }
+              : {}),
+            ...(entry.captionSize === 'sm' ||
+            entry.captionSize === 'md' ||
+            entry.captionSize === 'lg'
+              ? { captionSize: entry.captionSize as CaptionSize }
               : {}),
             ...(entry.colorGrade === 'natural' ||
             entry.colorGrade === 'clean_punch' ||
@@ -907,6 +1246,58 @@ export async function executeRigTool(
           error: err instanceof Error ? err.message : 'Falha ao gerar narração TTS.',
         };
       }
+    }
+
+    case 'learn_video_style': {
+      const fileId = typeof args.file_id === 'string' ? args.file_id : undefined;
+      const styleName = typeof args.style_name === 'string' ? args.style_name : undefined;
+      const saveAsSkill = args.save_as_skill === true;
+      const res = await learnVideoStyleHabit({
+        db: ctx.db,
+        storageDir: ctx.storageDir,
+        events: ctx.events,
+        engine: ctx.engine,
+        fileId,
+        styleName,
+        saveAsSkill,
+        signal: ctx.signal,
+      });
+      if (!res.ok) return { ok: false, error: res.error };
+      return {
+        ok: true,
+        style_key: res.blueprint.styleKey,
+        name: res.blueprint.name,
+        findings: res.blueprint.subagentFindings,
+        suggested_preset: res.blueprint.suggestedPreset,
+        saved_to_memory: true,
+        materialized_skill: res.skill ? `@${res.skill.handle}` : null,
+      };
+    }
+
+    case 'forge_skill': {
+      const nameVal = typeof args.name === 'string' ? args.name : '';
+      const forged = forgeSkillOnDemand({
+        db: ctx.db,
+        events: ctx.events,
+        engine: ctx.engine,
+        name: nameVal,
+        handle: typeof args.handle === 'string' ? args.handle : undefined,
+        description: typeof args.description === 'string' ? args.description : undefined,
+        sourceMemoryKey:
+          typeof args.source_memory_key === 'string' ? args.source_memory_key : undefined,
+        preset:
+          args.preset && typeof args.preset === 'object' && !Array.isArray(args.preset)
+            ? (args.preset as Record<string, unknown>)
+            : undefined,
+        conversationId: ctx.conversationId,
+      });
+      if (!forged.ok) return { ok: false, error: forged.error };
+      return {
+        ok: true,
+        handle: `@${forged.item.handle}`,
+        name: forged.item.name,
+        reused: Boolean(forged.reused),
+      };
     }
 
     default:

@@ -7,6 +7,7 @@ import {
   type EditPlanItem,
   type EngineId,
   type EngineMeta,
+  type LearnedStyleBlueprint,
   type LibraryItem,
   type MemoryCategory,
   type MemoryItem,
@@ -23,6 +24,7 @@ import {
 import { ChatWorkspace } from '../components/ChatWorkspace';
 import { LibraryModal } from '../components/LibraryModal';
 import { MobileDrawer, MobileDrawerBackdrop } from '../components/MobileDrawer';
+import type { PreferencesBatchPayload } from '../components/PreferencesModeCard';
 import { RightPanel } from '../components/RightPanel';
 import { Sidebar, type CategoryBucket } from '../components/Sidebar';
 
@@ -608,6 +610,83 @@ export function WorkbenchPage({
     }
   }
 
+  async function handleSavePreferencesBatch(prefs: PreferencesBatchPayload) {
+    try {
+      await rigApi.putPreferences({
+        engine: activeEngine,
+        conversation_id: activeConversationId,
+        preferences: { ...prefs },
+      });
+      await rigApi.createMemory({
+        engine: activeEngine,
+        category: 'preference',
+        key: 'jeito_edicao',
+        content: `Preferências rápidas: corte=${prefs.tipo_corte}, legenda=${prefs.legenda}, tam=${prefs.tamanho_legenda}, visual=${prefs.efeitos}, formato=${prefs.formato}, lufs=${prefs.audio_lufs}`,
+        pinned: true,
+      });
+      await Promise.all([loadPreferences(activeConversationId), loadMemories()]);
+      onToast('Preferências rápidas salvas no painel direito e na Memória Longa.', 'success');
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Erro ao salvar preferências rápidas.',
+        'error'
+      );
+    }
+  }
+
+  async function handleLearnVideoStyle(payload: {
+    file_id?: string;
+    style_name?: string;
+  }): Promise<{ blueprint: LearnedStyleBlueprint } | null> {
+    try {
+      const res = await rigApi.learnVideoStyle({
+        engine: activeEngine,
+        file_id: payload.file_id,
+        style_name: payload.style_name,
+        save_as_skill: false,
+      });
+      await loadMemories();
+      onToast(
+        `Hábito "${res.blueprint.styleKey}" salvo na Memória Longa (0 tokens).`,
+        'success'
+      );
+      return { blueprint: res.blueprint };
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Erro ao analisar vídeo com sub-agentes.',
+        'error'
+      );
+      return null;
+    }
+  }
+
+  async function handleForgeSkill(payload: {
+    name: string;
+    source_memory_key?: string;
+    preset?: Record<string, unknown>;
+    description?: string;
+  }): Promise<LibraryItem | null> {
+    try {
+      const res = await rigApi.forgeSkill({
+        engine: activeEngine,
+        name: payload.name,
+        source_memory_key: payload.source_memory_key,
+        preset: payload.preset,
+        description: payload.description,
+        conversation_id: activeConversationId ?? undefined,
+      });
+      await loadLibrary();
+      onToast(`Skill @${res.item.handle} criada sob demanda!`, 'success');
+      return res.item;
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Erro ao criar skill sob demanda.',
+        'error'
+      );
+      return null;
+    }
+  }
+
   async function handleUpdatePreference(id: string, value: string) {
     try {
       await rigApi.patchPreference(id, value);
@@ -793,6 +872,9 @@ export function WorkbenchPage({
         onCycleSubmode={handleCycleSubmode}
         onRenameConversation={handleRenameConversation}
         onSaveConversationAsWorkflow={handleSaveConversationAsWorkflow}
+        onSavePreferencesBatch={handleSavePreferencesBatch}
+        onLearnVideoStyle={handleLearnVideoStyle}
+        onForgeSkill={handleForgeSkill}
         onUpdateMessageContent={handleUpdateMessageContent}
         onDeleteMessage={handleDeleteMessage}
         onRegenerateMessage={handleRegenerateMessage}

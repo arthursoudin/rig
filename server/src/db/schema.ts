@@ -1,4 +1,5 @@
 import type {
+  CaptionSize,
   CaptionStyle,
   ColorGradePreset,
   EditLevel,
@@ -237,6 +238,39 @@ export const DEFAULT_SETTINGS: RigSettings = {
         'Animação 2D e assets visuais',
       ],
     },
+    {
+      id: 'cut-learner',
+      name: 'Aprendiz de Cortes & Ritmo',
+      description: 'FFmpeg scene + silêncio',
+      enabled: true,
+      capabilities: [
+        'Cadência de cortes/min e duração média de planos',
+        'Detecção de pausas e silêncios reais',
+        'Inferência de proporção e nível de edição',
+      ],
+    },
+    {
+      id: 'effects-learner',
+      name: 'Aprendiz de Efeitos & Visual',
+      description: 'signalstats + cor',
+      enabled: true,
+      capabilities: [
+        'Leitura de luminância, saturação e temperatura',
+        'Inferência de color grade sem exageros',
+        'Sugestão de tema motion anti-slop',
+      ],
+    },
+    {
+      id: 'skill-forge',
+      name: 'Construtor de Skills (Sob Demanda)',
+      description: 'Lazy Forge',
+      enabled: true,
+      capabilities: [
+        'Salva hábitos leves na memória de longo prazo',
+        'Materializa @skill apenas quando chamada',
+        'Converte preferências rápidas em receitas',
+      ],
+    },
   ],
   telegram: {
     enabled: false,
@@ -333,6 +367,7 @@ export interface StarterSkillSeed {
       dynamicCaptions: boolean;
       motionTheme: MotionTheme;
       captionStyle: CaptionStyle;
+      captionSize?: CaptionSize;
       colorGrade: ColorGradePreset;
       punchInCuts?: boolean;
       fadeInOut?: boolean;

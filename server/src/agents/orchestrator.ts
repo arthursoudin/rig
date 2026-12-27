@@ -6,7 +6,13 @@ import { resolveSafeStoragePath } from '../config.js';
 import type { EventBus } from '../services/events.js';
 import { readRawSettings } from '../services/settingsStore.js';
 import { discoverMcpTools, callMcpTool } from '../mcp/client.js';
+import {
+  parseLearnedStylePreset,
+  preferencesToPreset,
+  stripPresetTag,
+} from '../media/styleAnalyzer.js';
 import type {
+  CaptionSize,
   CaptionStyle,
   ClipMotionOptions,
   ColorGradePreset,
@@ -34,6 +40,8 @@ import {
 import {
   RIG_TOOL_DEFINITIONS,
   executeRigTool,
+  forgeSkillOnDemand,
+  learnVideoStyleHabit,
   type ProposedPlan,
   type ProposedPlanItem,
   type RigToolDefinition,
@@ -239,6 +247,9 @@ function normalizeSkillPreset(raw: unknown): SkillPreset | null {
   ) {
     preset.captionStyle = src.captionStyle as CaptionStyle;
   }
+  if (src.captionSize === 'sm' || src.captionSize === 'md' || src.captionSize === 'lg') {
+    preset.captionSize = src.captionSize as CaptionSize;
+  }
   if (
     typeof src.colorGrade === 'string' &&
     VALID_COLOR_GRADES.has(src.colorGrade as ColorGradePreset)
@@ -267,6 +278,86 @@ function normalizeSkillPreset(raw: unknown): SkillPreset | null {
     if (validOverlays.length > 0) preset.overlays = validOverlays;
   }
   return preset;
+}
+
+const PREFERENCES_CHECKLIST_TEXT = [
+  'Modo Preferências — responda tudo em 1 linha (ex.: `1B, 2C M, 3A, 4 9:16`):',
+  '1. Corte: A) Natural (pouca edição) | B) Moderado (jump cuts) | C) Highlight rápido',
+  '2. Legenda + tam (P/M/G): A) Off | B) Limpa | C) Destaque',
+  '3. Efeitos/cor: A) Nenhum (natural) | B) Cinema hairline | C) Highlight slash | D) Tipografia',
+  '4. Formato: 9:16 | 16:9 | 1:1 | original',
+].join('\n');
+
+function parseCompactPreferencesReply(raw: string): Record<string, string> | null {
+  const text = raw.trim();
+  const lower = text.toLowerCase();
+  const result: Record<string, string> = {};
+
+  // Numeric shorthand: e.g. "1C, 2B M, 3A, 4 9:16"
+  const m1 = /\b1\s*[:.)-]?\s*([abc])\b/i.exec(text);
+  if (m1) {
+    result.tipo_corte =
+      m1[1].toLowerCase() === 'a'
+        ? 'Natural (pouca edição)'
+        : m1[1].toLowerCase() === 'b'
+          ? 'Moderado (jump cuts)'
+          : 'Highlight rápido';
+  }
+  const m2 = /\b2\s*[:.)-]?\s*([abc])(?:\s+(p|m|g|sm|md|lg))?\b/i.exec(text);
+  if (m2) {
+    result.legenda =
+      m2[1].toLowerCase() === 'a'
+        ? 'Off'
+        : m2[1].toLowerCase() === 'b'
+          ? 'Limpa (whisper_clean)'
+          : 'Destaque (kinetic_highlight)';
+    if (m2[2]) {
+      const sz = m2[2].toLowerCase();
+      result.tamanho_legenda =
+        sz === 'p' || sz === 'sm' ? 'sm' : sz === 'g' || sz === 'lg' ? 'lg' : 'md';
+    }
+  }
+  const m3 = /\b3\s*[:.)-]?\s*([abcd])\b/i.exec(text);
+  if (m3) {
+    const ch = m3[1].toLowerCase();
+    result.efeitos =
+      ch === 'a'
+        ? 'Nenhum (natural)'
+        : ch === 'b'
+          ? 'Cinema hairline'
+          : ch === 'c'
+            ? 'Highlight slash'
+            : 'Tipografia cinética';
+  }
+  const m4 = /\b4\s*[:.)-]?\s*(9:16|16:9|1:1|original)\b/i.exec(text);
+  if (m4) {
+    result.formato = m4[1].toLowerCase();
+  }
+
+  // Fallback keyword parsing when user replies in natural Portuguese
+  if (!result.tipo_corte) {
+    if (/(pouca edi[cç][aã]o|natural|invis[ií]vel)/.test(lower)) result.tipo_corte = 'Natural (pouca edição)';
+    else if (/(highlight|cl[ií]max|r[aá]pid)/.test(lower)) result.tipo_corte = 'Highlight rápido';
+    else if (/(jump\s*cut|moderad|corte\s+limpo)/.test(lower)) result.tipo_corte = 'Moderado (jump cuts)';
+  }
+  if (!result.legenda) {
+    if (/(sem legenda|legenda\s+off)/.test(lower)) result.legenda = 'Off';
+    else if (/(legenda.*destaque|destaque)/.test(lower)) result.legenda = 'Destaque (kinetic_highlight)';
+    else if (/(legenda.*limpa|limpa)/.test(lower)) result.legenda = 'Limpa (whisper_clean)';
+  }
+  if (!result.tamanho_legenda) {
+    if (/\btam(?:anho)?\s*[:=]?\s*(p|pequen[oa]|sm)\b/i.test(text)) result.tamanho_legenda = 'sm';
+    else if (/\btam(?:anho)?\s*[:=]?\s*(g|grande|lg)\b/i.test(text)) result.tamanho_legenda = 'lg';
+    else if (/\btam(?:anho)?\s*[:=]?\s*(m|m[eé]di[oa]|md)\b/i.test(text)) result.tamanho_legenda = 'md';
+  }
+  if (!result.formato) {
+    if (lower.includes('9:16')) result.formato = '9:16';
+    else if (lower.includes('16:9')) result.formato = '16:9';
+    else if (lower.includes('1:1')) result.formato = '1:1';
+    else if (lower.includes('original')) result.formato = 'original';
+  }
+
+  return Object.keys(result).length >= 2 ? result : null;
 }
 
 function mergeSkillPresetIntoPlan(plan: ProposedPlan, preset: SkillPreset | null): ProposedPlan {
@@ -545,7 +636,7 @@ export class AgentOrchestrator {
         }
       }
 
-      // Resolve referenced @skill handles from active engine
+      // Resolve referenced @skill handles from active engine (with Lazy Auto-Forge from memories)
       const referencedSkills: Array<{
         handle: string;
         name: string;
@@ -556,13 +647,65 @@ export class AgentOrchestrator {
       let mergedSkillPreset: SkillPreset = {};
       let hasSkillPreset = false;
       for (const h of handles) {
-        const found = this.db
+        const lowerHandle = h.toLowerCase();
+        let found = this.db
           .prepare(
             `SELECT id, name, handle, category, metadata_json FROM library_items
              WHERE engine = ? AND LOWER(handle) = ?
                AND category IN ('cut_skills', 'creation_skills', 'styles')`
           )
-          .get(conversation.engine, h.toLowerCase()) as SkillRow | undefined;
+          .get(conversation.engine, lowerHandle) as SkillRow | undefined;
+
+        // Lazy Auto-Forge: if @handle matches a learned style habit in memories, materialize it on demand
+        if (!found) {
+          const memHabit = this.db
+            .prepare(
+              `SELECT key, content FROM memories
+               WHERE engine IN (?, 'global')
+                 AND (LOWER(key) = ? OR LOWER(key) = ?)
+                 AND content LIKE '%[preset:%'
+               ORDER BY CASE WHEN engine = ? THEN 0 ELSE 1 END, updated_at DESC
+               LIMIT 1`
+            )
+            .get(
+              conversation.engine,
+              lowerHandle,
+              `estilo_${lowerHandle}`,
+              conversation.engine
+            ) as { key: string; content: string } | undefined;
+
+          if (memHabit && parseLearnedStylePreset(memHabit.content)) {
+            const forged = forgeSkillOnDemand({
+              db: this.db,
+              events: this.events,
+              engine: conversation.engine,
+              name: memHabit.key
+                .replace(/^estilo_/i, '')
+                .replace(/_/g, ' ')
+                .replace(/\b\w/g, (c) => c.toUpperCase()),
+              handle: memHabit.key,
+              description: stripPresetTag(memHabit.content).slice(0, 220),
+              sourceMemoryKey: memHabit.key,
+              conversationId: conversation.id,
+            });
+            if (forged.ok) {
+              pushTask({
+                id: `t-forge-${forged.item.handle}`,
+                label: 'skill_forge',
+                status: 'completed',
+                detail: `@${forged.item.handle} (sob demanda)`,
+              });
+              found = {
+                id: forged.item.id,
+                name: forged.item.name,
+                handle: forged.item.handle,
+                category: forged.item.category,
+                metadata_json: JSON.stringify(forged.item.metadata),
+              };
+            }
+          }
+        }
+
         if (!found) continue;
         const meta = safeJson<Record<string, unknown>>(found.metadata_json, {});
         const preset = normalizeSkillPreset(meta.preset);
@@ -585,9 +728,21 @@ export class AgentOrchestrator {
           };
         }
       }
-      const activeSkillPreset: SkillPreset | null = hasSkillPreset
-        ? mergedSkillPreset
-        : null;
+
+      // Preferences baseline: user's Modo Preferências shapes plans automatically; explicit @skill overrides it
+      const prefPreset = preferencesToPreset(preferences);
+      const hasPrefPreset = Object.keys(prefPreset).length > 0;
+      const activeSkillPreset: SkillPreset | null =
+        hasPrefPreset || hasSkillPreset
+          ? {
+              ...prefPreset,
+              ...mergedSkillPreset,
+              overlays:
+                mergedSkillPreset.overlays && mergedSkillPreset.overlays.length > 0
+                  ? mergedSkillPreset.overlays
+                  : prefPreset.overlays,
+            }
+          : null;
 
       // Resolve target video early for pre-flight FFmpeg inspection (0 LLM tokens)
       let targetVideo = handles
@@ -612,15 +767,39 @@ export class AgentOrchestrator {
         .filter((sa) => sa.enabled)
         .map((sa) => sa.name);
 
+      const isPrefsChecklistTrigger =
+        /^(\/prefer[eê]ncias|modo prefer[eê]ncias|configurar meu jeito)\b/i.test(trimmed);
+      const isLearnStyleTrigger = /^Aprender\s+estilo\s+d[eo]\s+@[a-z0-9_]+/i.test(trimmed);
+
+      // Check if user is replying compactly right after a Modo Preferências checklist
+      const lastAgentMsg = this.db
+        .prepare(
+          `SELECT content FROM messages WHERE conversation_id = ? AND role = 'agent' ORDER BY created_at DESC LIMIT 1`
+        )
+        .get(conversation.id) as { content: string } | undefined;
+      const compactPrefsReply =
+        !isPrefsChecklistTrigger &&
+        !isLearnStyleTrigger &&
+        !workflow &&
+        (lastAgentMsg?.content?.includes('Modo Preferências') ||
+          /\b1\s*[:.)-]?\s*[abc]\b/i.test(trimmed))
+          ? parseCompactPreferencesReply(trimmed)
+          : null;
+
+      const forceLocalAction =
+        isPrefsChecklistTrigger || isLearnStyleTrigger || Boolean(compactPrefsReply);
+
       const useFastPath =
-        profile.allowZeroTokenFastPath &&
-        isDeterministicFastPathEligible(trimmed, {
-          hasWorkflow: Boolean(workflow),
-          hasReferencedSkill: referencedSkills.length > 0,
-          hasVideo: Boolean(targetVideo),
-        });
+        forceLocalAction ||
+        (profile.allowZeroTokenFastPath &&
+          isDeterministicFastPathEligible(trimmed, {
+            hasWorkflow: Boolean(workflow),
+            hasReferencedSkill: referencedSkills.length > 0,
+            hasVideo: Boolean(targetVideo),
+          }));
 
       const needsPreflight =
+        !forceLocalAction &&
         Boolean(targetVideo?.file_path) &&
         (Boolean(workflow) ||
           referencedSkills.length > 0 ||
@@ -839,6 +1018,115 @@ export class AgentOrchestrator {
           providerUsed = 'local-fast-path';
         }
 
+        if (isPrefsChecklistTrigger) {
+          pushTask({
+            id: 't-prefs-mode',
+            label: 'modo_preferencias',
+            status: 'completed',
+            detail: 'checklist 4 linhas (0 tok)',
+          });
+          finalContent = PREFERENCES_CHECKLIST_TEXT;
+        } else if (compactPrefsReply) {
+          pushTask({
+            id: 't-prefs-save',
+            label: 'save_preferences',
+            status: 'running',
+            detail: `${Object.keys(compactPrefsReply).length} item(s)`,
+          });
+          await executeRigTool(
+            'save_preferences',
+            { preferences: compactPrefsReply },
+            {
+              db: this.db,
+              storageDir: this.storageDir,
+              events: this.events,
+              engine: conversation.engine,
+              conversationId: conversation.id,
+              allowRender: false,
+            }
+          );
+          const summaryStr = Object.entries(compactPrefsReply)
+            .map(([k, v]) => `${k}=${v}`)
+            .join(', ');
+          await executeRigTool(
+            'remember_memory',
+            {
+              category: 'preference',
+              key: 'jeito_edicao',
+              content: `Preferências rápidas: ${summaryStr}`,
+              pinned: true,
+              engine: conversation.engine,
+            },
+            {
+              db: this.db,
+              storageDir: this.storageDir,
+              events: this.events,
+              engine: conversation.engine,
+              conversationId: conversation.id,
+              allowRender: false,
+            }
+          );
+          pushTask({
+            id: 't-prefs-save',
+            label: 'save_preferences',
+            status: 'completed',
+            detail: summaryStr.slice(0, 64),
+          });
+          finalContent = `Preferências salvas no painel direito e na Memória Longa (0 tokens):\n${Object.entries(
+            compactPrefsReply
+          )
+            .map(([k, v]) => `• ${k}: ${v}`)
+            .join('\n')}\n\nPróximos planos já vão usar esse perfil automaticamente.`;
+        } else if (isLearnStyleTrigger) {
+          pushTask({ id: 't-learn-cuts', label: 'aprendiz_cortes', status: 'running' });
+          pushTask({ id: 't-learn-fx', label: 'aprendiz_efeitos', status: 'running' });
+          pushTask({ id: 't-learn-aud', label: 'aprendiz_audio', status: 'running' });
+          const learned = await learnVideoStyleHabit({
+            db: this.db,
+            storageDir: this.storageDir,
+            events: this.events,
+            engine: conversation.engine,
+            fileId: targetVideo?.id ?? primaryHandle,
+            saveAsSkill: false,
+            signal: controller.signal,
+          });
+          if (learned.ok) {
+            pushTask({
+              id: 't-learn-cuts',
+              label: 'aprendiz_cortes',
+              status: 'completed',
+              detail: `${learned.blueprint.metrics.cutsPerMinute}/min`,
+            });
+            pushTask({
+              id: 't-learn-fx',
+              label: 'aprendiz_efeitos',
+              status: 'completed',
+              detail: `${learned.blueprint.suggestedPreset.colorGrade ?? 'natural'} / ${learned.blueprint.suggestedPreset.motionTheme ?? 'none'}`,
+            });
+            pushTask({
+              id: 't-learn-aud',
+              label: 'aprendiz_audio',
+              status: 'completed',
+              detail:
+                learned.blueprint.metrics.meanVolumeDb !== null
+                  ? `${learned.blueprint.metrics.meanVolumeDb} dB`
+                  : 'sem áudio',
+            });
+            finalContent = [
+              `Sub-agentes analisaram ${targetVideo ? `@${targetVideo.handle}` : 'o vídeo'} (0 tokens):`,
+              `• Cortes: ${learned.blueprint.subagentFindings.cuts}`,
+              `• Efeitos/Cor: ${learned.blueprint.subagentFindings.effects}`,
+              `• Áudio: ${learned.blueprint.subagentFindings.audio}`,
+              '',
+              `Hábito leve salvo na Memória Longa como \`${learned.blueprint.styleKey}\`. Nenhuma skill foi criada ainda — quando quiser usar, chame \`@${learned.blueprint.styleKey}\` no chat (criação sob demanda) ou clique em "Criar Skill".`,
+            ].join('\n');
+          } else {
+            pushTask({ id: 't-learn-cuts', label: 'aprendiz_cortes', status: 'failed', detail: learned.error });
+            pushTask({ id: 't-learn-fx', label: 'aprendiz_efeitos', status: 'failed' });
+            pushTask({ id: 't-learn-aud', label: 'aprendiz_audio', status: 'failed' });
+            finalContent = `Não consegui analisar o vídeo: ${learned.error}`;
+          }
+        } else {
         pushTask({ id: 't-lib', label: 'list_library', status: 'running' });
         const libRes = await executeRigTool(
           'list_library',
@@ -1056,6 +1344,7 @@ export class AgentOrchestrator {
               }${useFastPath ? ' (0 tokens gastos)' : ''}. Envie um vídeo na biblioteca ou clique em "Aprovar e Renderizar".`;
         } else {
           finalContent = `Nenhum provedor BYOA está ativo no momento. As ferramentas locais de biblioteca e FFmpeg já estão prontas (${hasFfmpeg ? 'FFmpeg OK' : 'FFmpeg ausente'}).\n\nConfigure Anthropic, Gemini, OpenAI, OpenCode ou Ollama em Agentes & Motor, ou clique em uma receita pronta.`;
+        }
         }
       }
 
