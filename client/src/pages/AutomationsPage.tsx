@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
   Copy,
+  ExternalLink,
   Folder,
   MessageCircle,
   Plug,
   Plus,
   Save,
+  Sparkles,
   Trash2,
   UploadCloud,
   Webhook,
@@ -560,8 +562,35 @@ export function AutomationsPage({
 
             {/* External MCP Servers List */}
             <div className="space-y-2">
-              <div className="font-mono-tech text-[10px] uppercase text-sec">
-                Servidores MCP Externos Conectados ({(settings.connectors.mcpServers ?? []).length})
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-mono-tech text-[10px] uppercase text-sec">
+                  Servidores MCP Externos Conectados ({(settings.connectors.mcpServers ?? []).length})
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMcpName('Google Flow MCP');
+                      setMcpUrl('http://127.0.0.1:4095/mcp');
+                      setShowAddMcp(true);
+                    }}
+                    className="btn-tactile !py-1 !px-2 font-mono-tech text-[10px]"
+                    title="Preencher preset local para ponte MCP do Google Flow"
+                  >
+                    <Sparkles size={11} className="text-accent" />
+                    <span>Preset Google Flow MCP</span>
+                  </button>
+                  <a
+                    href="https://flow.google.com/"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn-tactile !py-1 !px-2 font-mono-tech text-[10px] no-underline"
+                    title="Abrir Google Flow no navegador"
+                  >
+                    <ExternalLink size={11} />
+                    <span>Abrir Flow</span>
+                  </a>
+                </div>
               </div>
 
               {showAddMcp && (

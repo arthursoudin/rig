@@ -27,6 +27,11 @@ Consulte a especificação completa em [docs/CONTEXTO_RIG.md](docs/CONTEXTO_RIG.
   - **Aprender com Vídeo (`POST /api/library/learn-video`):** Extrai cadência, silêncios, luminância, saturação, temperatura e volume (0 tokens) e salva um hábito leve na **Memória Longa** sem poluir a biblioteca.
   - **Skills Sob Demanda (`POST /api/library/forge-skill`):** A skill `@handle` só é materializada quando você clica em **Criar Skill** ou chama `@<habito>` no chat (Lazy Auto-Forge).
   - **Modo Preferências Rápido (`/preferencias`):** Novo card para definir corte, legenda + tamanho (**`P / M / G`** -> escala real no `.ass`), visual e formato em 1 clique ou via checklist resumido de 4 linhas no chat.
+- [x] **Monitor ao Vivo & Fusão Google Flow (SceneBuilder + Ingredients):**
+  - **Monitor ao Vivo (`render:live` via SSE):** Acompanhe a edição no painel direito com frames reais, ticker de etapas (`preparando` → `cortando_silencios` → `aplicando_camera_cor` → `queimando_motion` → `codificando`), timecode, FPS, velocidade, comparador **`Editado` / `Original`** e HUD discreto de movimento/cor/tema.
+  - **Câmera Cinematográfica Real (FFmpeg):** `static`, `dolly_in` (`zoompan`), `pan_left`, `pan_right` e `handheld` com `setsar=1`.
+  - **Ingredientes & Gerador de Design (`flowStudio.ts` / `POST /api/library/flow-asset`):** Gera `storyboard_frame`, `ingredient`, `title_card` e `moodboard` (usa Gemini image API quando configurado ou **SVG editorial anti-slop local** com 0 tokens).
+  - **Último Frame & SceneBuilder:** `POST /api/queue/:id/capture-frame` salva o frame final como `@ingrediente`, `POST /api/queue/stitch` costura múltiplos clipes concluídos (`cut` ou `fade` 0.2s) em um master único e **Automações & Bots > Hub MCP** traz o preset rápido **Google Flow MCP**.
 
 ## Estrutura do Monorepo
 
@@ -82,11 +87,11 @@ npm test
 | :--- | :--- |
 | Saúde & Sistema | `GET /api/health`, `GET /api/system/status`, `GET /api/system/qr`, `GET /api/events` (SSE) |
 | Conversas & Mensagens | `GET/POST /api/conversations`, `GET/PATCH/DELETE /api/conversations/:id`, `POST /api/conversations/:id/chat`, `POST /api/conversations/:id/abort`, `POST /api/conversations/:id/messages/:messageId/approve-plan` |
-| Biblioteca & Upload | `GET/POST /api/library`, `POST /api/library/upload` (`multipart/form-data`), `POST /api/library/seed-skills`, `GET/PATCH/DELETE /api/library/:id`, `GET /api/library/:id/file` (com `Range`) |
+| Biblioteca & Upload | `GET/POST /api/library`, `POST /api/library/upload` (`multipart/form-data`), `POST /api/library/seed-skills`, `POST /api/library/learn-video`, `POST /api/library/forge-skill`, `POST /api/library/flow-asset`, `GET/PATCH/DELETE /api/library/:id`, `GET /api/library/:id/file` (com `Range`) |
 | Preferências & Memória | `GET/PUT /api/preferences`, `PATCH/DELETE /api/preferences/:id`, `GET/POST /api/memories`, `PATCH/DELETE /api/memories/:id` |
 | Timelines (EDL) | `GET/POST /api/timelines`, `POST /api/timelines/:id/restore` |
 | Fluxos | `GET/POST /api/workflows`, `POST /api/workflows/:id/run`, `POST /api/workflows/from-conversation/:conversationId`, `GET/PATCH/DELETE /api/workflows/:id` |
-| Fila de Renderização | `GET/POST /api/queue`, `GET/PATCH/DELETE /api/queue/:id` |
+| Fila de Renderização | `GET/POST /api/queue`, `POST /api/queue/stitch`, `POST /api/queue/:id/capture-frame`, `GET/PATCH/DELETE /api/queue/:id` |
 | MCP & Integrações | `POST /api/mcp` (JSON-RPC 2.0), `GET /api/integrations/mcp/config`, `POST /api/integrations/mcp/discover`, `GET /api/integrations/telegram/status`, `POST /api/integrations/telegram/test`, `POST /api/integrations/webhook/test` |
 | Configurações | `GET/PATCH /api/settings` |
 

@@ -7,10 +7,13 @@ import { resolveSafeStoragePath } from '../config.js';
 import type { EventBus } from '../services/events.js';
 import { readRawSettings } from '../services/settingsStore.js';
 import type {
+  CameraMove,
   CaptionSize,
   CaptionStyle,
   ColorGradePreset,
   EngineId,
+  LiveRenderPayload,
+  LiveRenderStage,
   MotionGraphicOverlay,
   MotionTheme,
   RenderJob,
@@ -20,6 +23,7 @@ import type {
   WordCaptionSegment,
 } from '../types.js';
 import {
+  extractFrames,
   generateThumbnail,
   parseTimecodeToSeconds,
   probeMedia,
@@ -400,6 +404,84 @@ export class RenderQueueWorker {
           ? (rawGrade as ColorGradePreset)
           : 'natural';
 
+      const rawCameraMove = params.cameraMove;
+      const validCameraMoves = new Set<CameraMove>([
+        'static',
+        'dolly_in',
+        'pan_left',
+        'pan_right',
+        'handheld',
+      ]);
+      const cameraMove: CameraMove =
+        typeof rawCameraMove === 'string' &&
+        validCameraMoves.has(rawCameraMove as CameraMove)
+          ? (rawCameraMove as CameraMove)
+          : 'static';
+
+      const rawCaptionSize = params.captionSize;
+      const captionSize: CaptionSize =
+        rawCaptionSize === 'sm' || rawCaptionSize === 'md' || rawCaptionSize === 'lg'
+          ? rawCaptionSize
+          : 'md';
+
+      const formatLabel = keepOriginalAspect ? 'original' : aspectRatio;
+      const previewFrames: string[] = [];
+      let originalUrl: string | null = null;
+      if (inputFullPath) {
+        const relInput = path
+          .relative(this.storageDir, inputFullPath)
+          .split(path.sep)
+          .join('/');
+        if (!relInput.startsWith('..')) {
+          originalUrl = `/storage/${relInput.replace(/^\/+/, '')}`;
+        }
+      }
+
+      const emitLive = (
+        stage: LiveRenderStage,
+        stageLabel: string,
+        progress: number,
+        extra: Partial<LiveRenderPayload> = {}
+      ) => {
+        const safePct = Math.max(0, Math.min(100, Math.round(progress)));
+        const activeFrameIndex =
+          previewFrames.length > 0
+            ? Math.min(
+                previewFrames.length - 1,
+                Math.floor((safePct / 100) * previewFrames.length)
+              )
+            : 0;
+        const payload: LiveRenderPayload = {
+          jobId: job.id,
+          engine: job.engine,
+          title: job.title,
+          status:
+            stage === 'concluido'
+              ? 'completed'
+              : stage === 'erro'
+                ? 'failed'
+                : 'processing',
+          stage,
+          stageLabel,
+          progress: safePct,
+          currentTimeSec: extra.currentTimeSec ?? 0,
+          totalDurationSec: extra.totalDurationSec ?? expectedDuration,
+          fps: extra.fps ?? null,
+          speed: extra.speed ?? null,
+          format: formatLabel,
+          motionTheme,
+          colorGrade,
+          cameraMove,
+          captionSize,
+          previewFrames,
+          activeFrameIndex,
+          outputUrl: extra.outputUrl ?? null,
+          originalUrl,
+          error: extra.error ?? null,
+        };
+        this.events.emit('render:live', payload);
+      };
+
       let expectedDuration = durationSec ?? 4;
       let inputWidth: number | null = null;
       let inputHeight: number | null = null;
@@ -415,6 +497,21 @@ export class RenderQueueWorker {
       }
       if (startSec !== undefined && endSec !== undefined && endSec > startSec) {
         expectedDuration = endSec - startSec;
+      }
+
+      emitLive('preparando', 'Preparando cena e extraindo frames ao vivo...', 8);
+
+      if (inputFullPath) {
+        try {
+          const liveSubdir = `live-${job.id.slice(0, 8)}`;
+          const liveDir = path.join(this.storageDir, 'assets', liveSubdir);
+          const extracted = await extractFrames(inputFullPath, liveDir, 5);
+          for (const fp of extracted) {
+            previewFrames.push(`/storage/assets/${liveSubdir}/${path.basename(fp)}`);
+          }
+        } catch {
+          // Non-fatal: live monitor works cleanly even without extracted frames
+        }
       }
 
       const rawOverlays = this.resolveOverlays(params);
@@ -439,11 +536,6 @@ export class RenderQueueWorker {
         validCapStyles.has(params.captionStyle as CaptionStyle)
           ? (params.captionStyle as CaptionStyle)
           : 'editorial';
-      const rawCaptionSize = params.captionSize;
-      const captionSize: CaptionSize =
-        rawCaptionSize === 'sm' || rawCaptionSize === 'md' || rawCaptionSize === 'lg'
-          ? rawCaptionSize
-          : 'md';
       const accentHex =
         typeof params.accentHex === 'string' && params.accentHex.trim()
           ? params.accentHex.trim()
@@ -474,7 +566,15 @@ export class RenderQueueWorker {
               ? 720
               : 1080;
 
+      if (params.removeSilences === true) {
+        emitLive('cortando_silencios', 'Detectando pausas e montando jump cuts...', 14);
+      }
+      if (cameraMove !== 'static' || colorGrade !== 'natural') {
+        emitLive('aplicando_camera_cor', 'Aplicando movimento de câmera e cor...', 17);
+      }
+
       if (overlays.length > 0 || (dynamicCaptions && captions.length > 0)) {
+        emitLive('queimando_motion', 'Gerando tipografia motion e legendas (.ass)...', 20);
         tmpAssPath = path.join(os.tmpdir(), `rig-mg-${crypto.randomUUID()}.ass`);
         writeMotionGraphicsAss(
           {
@@ -527,6 +627,7 @@ export class RenderQueueWorker {
           speechPadSec:
             typeof params.speechPadSec === 'number' ? params.speechPadSec : undefined,
           punchInCuts: params.punchInCuts === true,
+          cameraMove,
           colorGrade,
           fadeInOut: params.fadeInOut === true,
           normalizeAudio: params.normalizeAudio === true,
@@ -539,12 +640,22 @@ export class RenderQueueWorker {
           syntheticCard: !inputFullPath && job.engine === 'creator',
           signal: abort.signal,
         },
-        (pct) => {
+        (pct, telemetry) => {
           const ts = new Date().toISOString();
           this.db
             .prepare(`UPDATE render_queue SET progress = ?, updated_at = ? WHERE id = ? AND status = 'processing'`)
             .run(pct, ts, job.id);
           this.emitJobUpdate(job.id);
+          emitLive(
+            pct >= 99 ? 'finalizando' : 'codificando',
+            pct >= 99 ? 'Finalizando MP4 e miniatura...' : 'Codificando vídeo em H.264/AAC...',
+            pct,
+            {
+              currentTimeSec: telemetry?.currentTimeSec ?? 0,
+              fps: telemetry?.fps ?? null,
+              speed: telemetry?.speed ?? null,
+            }
+          );
         }
       );
 
@@ -566,7 +677,9 @@ export class RenderQueueWorker {
         renderQuality,
         motionTheme,
         colorGrade,
+        cameraMove,
         captionSize,
+        ...(originalUrl ? { originalUrl } : {}),
         ...(thumbnailUrl ? { thumbnailUrl } : {}),
         ...(renderResult.warning ? { warning: renderResult.warning } : {}),
       };
@@ -579,6 +692,12 @@ export class RenderQueueWorker {
         )
         .run(relativeOutput, JSON.stringify(nextParams), finishedAt, job.id);
       this.emitJobUpdate(job.id);
+
+      emitLive('concluido', 'Edição concluída!', 100, {
+        currentTimeSec: renderResult.durationSec,
+        totalDurationSec: renderResult.durationSec,
+        outputUrl: `/storage/${relativeOutput}`,
+      });
 
       // Register rendered clip in Modo Editor's generated_clips library
       if (job.engine === 'editor') {
@@ -616,6 +735,7 @@ export class RenderQueueWorker {
               renderQuality,
               motionTheme,
               colorGrade,
+              cameraMove,
               captionSize,
               ...(thumbnailUrl ? { thumbnailUrl } : {}),
               renderJobId: job.id,
@@ -657,6 +777,23 @@ export class RenderQueueWorker {
             `UPDATE render_queue SET status = 'failed', error_message = ?, updated_at = ? WHERE id = ?`
           )
           .run(message, failedAt, job.id);
+        this.events.emit('render:live', {
+          jobId: job.id,
+          engine: job.engine,
+          title: job.title,
+          status: 'failed',
+          stage: 'erro',
+          stageLabel: 'Falha ao renderizar',
+          progress: 0,
+          currentTimeSec: 0,
+          totalDurationSec: typeof params.durationSec === 'number' ? params.durationSec : 0,
+          fps: null,
+          speed: null,
+          format: typeof params.format === 'string' ? params.format : '9:16',
+          previewFrames: [],
+          activeFrameIndex: 0,
+          error: message,
+        } satisfies LiveRenderPayload);
       }
       this.emitJobUpdate(job.id);
     } finally {

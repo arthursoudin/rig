@@ -2,9 +2,15 @@ import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { ColorGradePreset, RenderQualityPreset } from '../types.js';
+import type { CameraMove, ColorGradePreset, FlowTransition, RenderQualityPreset } from '../types.js';
 
 const execFileAsync = promisify(execFile);
+
+export interface FfmpegProgressTelemetry {
+  currentTimeSec: number;
+  fps: number | null;
+  speed: string | null;
+}
 
 export interface MediaProbeInfo {
   durationSec: number;
@@ -42,6 +48,7 @@ export interface FfmpegRenderOptions {
   minSilenceSec?: number;
   speechPadSec?: number;
   punchInCuts?: boolean;
+  cameraMove?: CameraMove;
   colorGrade?: ColorGradePreset;
   fadeInOut?: boolean;
   normalizeAudio?: boolean;
@@ -617,9 +624,34 @@ function toFfmpegHexColor(hex?: string): string {
   return `0x${norm}@0.85`;
 }
 
+function buildCameraMoveFilter(
+  move: CameraMove | undefined,
+  w: number,
+  h: number,
+  durationSec: number
+): string | null {
+  if (!move || move === 'static') return null;
+  const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
+  const tw = even(w);
+  const th = even(h);
+  const safeDur = Math.max(0.5, durationSec).toFixed(3);
+  switch (move) {
+    case 'pan_right':
+      return `scale=${even(tw * 1.12)}:${even(th * 1.12)},crop=${tw}:${th}:x='(iw-ow)*min(1,t/${safeDur})':y='(ih-oh)/2',setsar=1`;
+    case 'pan_left':
+      return `scale=${even(tw * 1.12)}:${even(th * 1.12)},crop=${tw}:${th}:x='(iw-ow)*(1-min(1,t/${safeDur}))':y='(ih-oh)/2',setsar=1`;
+    case 'handheld':
+      return `scale=${even(tw * 1.06)}:${even(th * 1.06)},crop=${tw}:${th}:x='(iw-ow)/2+sin(t*6.5)*${Math.max(4, Math.round(tw * 0.008))}':y='(ih-oh)/2+cos(t*4.7)*${Math.max(3, Math.round(th * 0.006))}',setsar=1`;
+    case 'dolly_in':
+      return `fps=30,zoompan=z='min(1.12,1+0.0018*on)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${tw}x${th}:fps=30,setsar=1`;
+    default:
+      return null;
+  }
+}
+
 export async function renderClip(
   options: FfmpegRenderOptions,
-  onProgress?: (pct: number) => void
+  onProgress?: (pct: number, telemetry?: FfmpegProgressTelemetry) => void
 ): Promise<FfmpegRenderResult> {
   fs.mkdirSync(path.dirname(options.outputPath), { recursive: true });
   const ratio = options.aspectRatio ?? '9:16';
@@ -645,6 +677,7 @@ export async function renderClip(
   const hasMotionAss = Boolean(options.motionAssPath && fs.existsSync(options.motionAssPath));
   const hasSubtitleFile = Boolean(options.subtitlePath && fs.existsSync(options.subtitlePath));
   const gradeFilter = getColorGradeFilter(options.colorGrade);
+  const hasCameraMove = Boolean(options.cameraMove && options.cameraMove !== 'static');
   const hasVoiceover = Boolean(options.voiceoverPath && fs.existsSync(options.voiceoverPath));
   const hasBgMusic = Boolean(options.bgMusicPath && fs.existsSync(options.bgMusicPath));
 
@@ -686,6 +719,7 @@ export async function renderClip(
       !options.normalizeAudio &&
       !options.fadeInOut &&
       !gradeFilter &&
+      !hasCameraMove &&
       !hasVoiceover &&
       !hasBgMusic &&
       (options.keepOriginalAspect === true || ratioMatchesTarget);
@@ -845,6 +879,13 @@ export async function renderClip(
     vFilters.push(dim.vf);
   }
 
+  const outW = options.keepOriginalAspect && sourceWidth ? sourceWidth : dim.width;
+  const outH = options.keepOriginalAspect && sourceHeight ? sourceHeight : dim.height;
+  const camFilter = buildCameraMoveFilter(options.cameraMove, outW, outH, targetDurationSec);
+  if (camFilter) {
+    vFilters.push(camFilter);
+  }
+
   if (gradeFilter) {
     vFilters.push(gradeFilter);
   }
@@ -970,21 +1011,35 @@ export async function renderClip(
   args.push('-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', options.outputPath);
 
   let lastPct = 5;
-  onProgress?.(lastPct);
+  let curFps: number | null = null;
+  let curSpeed: string | null = null;
+  let curTimeSec = 0;
+  onProgress?.(lastPct, { currentTimeSec: 0, fps: null, speed: null });
 
   await runFfmpegProcess(args, {
     signal: options.signal,
     onStdoutLine: (line) => {
-      if (line.startsWith('out_time_us=')) {
+      if (line.startsWith('fps=')) {
+        const val = Number.parseFloat(line.slice('fps='.length));
+        if (Number.isFinite(val) && val >= 0) curFps = Number(val.toFixed(1));
+      } else if (line.startsWith('speed=')) {
+        const val = line.slice('speed='.length).trim();
+        if (val && val !== 'N/A') curSpeed = val;
+      } else if (line.startsWith('out_time_us=')) {
         const us = Number.parseInt(line.slice('out_time_us='.length), 10);
         if (Number.isFinite(us) && targetDurationSec > 0) {
+          curTimeSec = Number(Math.min(targetDurationSec, Math.max(0, us / 1_000_000)).toFixed(2));
           const pct = Math.min(
             98,
             Math.max(5, Math.round((us / 1_000_000 / targetDurationSec) * 100))
           );
-          if (pct >= lastPct + 5 || pct === 98) {
+          if (pct >= lastPct + 3 || pct === 98) {
             lastPct = pct;
-            onProgress?.(pct);
+            onProgress?.(pct, {
+              currentTimeSec: curTimeSec,
+              fps: curFps,
+              speed: curSpeed,
+            });
           }
         }
       }
@@ -993,7 +1048,11 @@ export async function renderClip(
 
   const stat = fs.statSync(options.outputPath);
   const finalProbe = await probeMedia(options.outputPath).catch(() => null);
-  onProgress?.(100);
+  onProgress?.(100, {
+    currentTimeSec: Number((finalProbe?.durationSec ?? targetDurationSec).toFixed(2)),
+    fps: curFps,
+    speed: curSpeed,
+  });
 
   return {
     outputPath: options.outputPath,
@@ -1005,5 +1064,219 @@ export async function renderClip(
     removedSilenceCount,
     encoder,
     warning,
+  };
+}
+
+export async function extractLastFrame(
+  inputPath: string,
+  outputPath: string
+): Promise<boolean> {
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  const probe = await probeMedia(inputPath);
+  if (!probe.hasVideo || probe.durationSec <= 0) {
+    return false;
+  }
+
+  let videoDur = probe.durationSec;
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'stream=duration',
+        '-of',
+        'csv=p=0',
+        inputPath,
+      ],
+      { timeout: 10_000 }
+    );
+    const parsed = Number.parseFloat(stdout.trim());
+    if (Number.isFinite(parsed) && parsed > 0) {
+      videoDur = parsed;
+    }
+  } catch {
+    // Fall back to container duration
+  }
+
+  const hasNonEmptyOutput = () =>
+    fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0;
+
+  const attempts: string[][] = [
+    [
+      '-ss',
+      String(Number(Math.max(0, videoDur - 0.15).toFixed(2))),
+      '-i',
+      inputPath,
+      '-map',
+      '0:v:0',
+      '-frames:v',
+      '1',
+      '-q:v',
+      '2',
+      outputPath,
+    ],
+    [
+      '-ss',
+      String(Number(Math.max(0, videoDur - 0.5).toFixed(2))),
+      '-i',
+      inputPath,
+      '-map',
+      '0:v:0',
+      '-frames:v',
+      '1',
+      '-q:v',
+      '2',
+      outputPath,
+    ],
+    [
+      '-i',
+      inputPath,
+      '-map',
+      '0:v:0',
+      '-update',
+      '1',
+      '-q:v',
+      '2',
+      outputPath,
+    ],
+  ];
+
+  for (const tailArgs of attempts) {
+    try {
+      await execFileAsync(
+        'ffmpeg',
+        ['-y', '-hide_banner', '-loglevel', 'error', ...tailArgs],
+        { timeout: 15_000 }
+      );
+      if (hasNonEmptyOutput()) {
+        return true;
+      }
+    } catch {
+      // Try next fallback
+    }
+  }
+  return false;
+}
+
+export interface StitchClipsOptions {
+  inputs: string[];
+  outputPath: string;
+  aspectRatio?: '9:16' | '16:9' | '1:1';
+  transition?: FlowTransition;
+  quality?: RenderQualityPreset;
+  signal?: AbortSignal;
+}
+
+export interface StitchClipsResult {
+  outputPath: string;
+  durationSec: number;
+  sizeBytes: number;
+  clipCount: number;
+}
+
+export async function stitchClips(
+  options: StitchClipsOptions
+): Promise<StitchClipsResult> {
+  if (!options.inputs || options.inputs.length === 0) {
+    throw new Error('Selecione ao menos um clipe para costurar a sequência.');
+  }
+  fs.mkdirSync(path.dirname(options.outputPath), { recursive: true });
+
+  const ratio = options.aspectRatio ?? '9:16';
+  const quality = options.quality ?? 'standard';
+  const dim = getAspectDimensions(ratio, quality);
+  const transition = options.transition ?? 'cut';
+
+  const probes = await Promise.all(
+    options.inputs.map(async (filePath) => ({
+      filePath,
+      probe: await probeMedia(filePath),
+    }))
+  );
+
+  const args: string[] = ['-y', '-hide_banner'];
+  const complexParts: string[] = [];
+  const concatPairs: string[] = [];
+  let nextIdx = 0;
+
+  for (let i = 0; i < probes.length; i += 1) {
+    const { filePath, probe } = probes[i];
+    if (!probe.hasVideo) {
+      throw new Error(`Clipe sem faixa de vídeo: ${path.basename(filePath)}`);
+    }
+    const dur = Math.max(0.4, probe.durationSec || 1);
+    const vIdx = nextIdx++;
+    args.push('-i', filePath);
+
+    const fadeParts =
+      transition === 'fade' && dur >= 0.8
+        ? `,fade=t=in:st=0:d=0.2,fade=t=out:st=${(dur - 0.2).toFixed(3)}:d=0.2`
+        : '';
+    complexParts.push(
+      `[${vIdx}:v]${dim.vf},fps=30,format=yuv420p${fadeParts}[sv${i}]`
+    );
+
+    if (probe.hasAudio) {
+      const afadeParts =
+        transition === 'fade' && dur >= 0.8
+          ? `,afade=t=in:st=0:d=0.2,afade=t=out:st=${(dur - 0.2).toFixed(3)}:d=0.2`
+          : '';
+      complexParts.push(
+        `[${vIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS${afadeParts}[sa${i}]`
+      );
+    } else {
+      const sIdx = nextIdx++;
+      args.push('-f', 'lavfi', '-t', dur.toFixed(3), '-i', 'anullsrc=r=44100:cl=stereo');
+      complexParts.push(
+        `[${sIdx}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[sa${i}]`
+      );
+    }
+
+    concatPairs.push(`[sv${i}][sa${i}]`);
+  }
+
+  complexParts.push(`${concatPairs.join('')}concat=n=${probes.length}:v=1:a=1[vout][aout]`);
+
+  const encoder = await detectPreferredVideoEncoder();
+  args.push(
+    '-filter_complex',
+    complexParts.join(';'),
+    '-map',
+    '[vout]',
+    '-map',
+    '[aout]',
+    '-c:v',
+    encoder
+  );
+  if (encoder === 'libx264') {
+    if (quality === 'draft') args.push('-preset', 'ultrafast', '-crf', '27');
+    else if (quality === 'master') args.push('-preset', 'medium', '-crf', '18');
+    else args.push('-preset', 'veryfast', '-crf', '22');
+  }
+  args.push(
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    'aac',
+    '-b:a',
+    quality === 'master' ? '192k' : '128k',
+    '-movflags',
+    '+faststart',
+    options.outputPath
+  );
+
+  await runFfmpegProcess(args, { signal: options.signal });
+
+  const stat = fs.statSync(options.outputPath);
+  const finalProbe = await probeMedia(options.outputPath).catch(() => null);
+  return {
+    outputPath: options.outputPath,
+    durationSec: Number((finalProbe?.durationSec ?? 0).toFixed(2)),
+    sizeBytes: stat.size,
+    clipCount: probes.length,
   };
 }

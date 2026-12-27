@@ -28,7 +28,7 @@ export function MobileDrawer({ side, open, children }: MobileDrawerProps) {
   const positionClasses =
     side === 'left'
       ? `left-0 border-r ${open ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'} w-72 lg:w-64 xl:w-72`
-      : `right-0 border-l ${open ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'} w-80 max-w-[92vw] lg:w-80 xl:w-[340px]`;
+      : `right-0 border-l ${open ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'} w-80 max-w-[92vw] lg:w-80 xl:w-[380px] 2xl:w-[410px]`;
 
   return (
     <aside

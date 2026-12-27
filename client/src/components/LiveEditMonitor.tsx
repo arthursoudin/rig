@@ -1,0 +1,451 @@
+import { useEffect, useState } from 'react';
+import {
+  Camera,
+  Check,
+  Copy,
+  FolderOpen,
+  Sparkles,
+} from 'lucide-react';
+import type {
+  LiveRenderPayload,
+  LiveRenderStage,
+  MessageTask,
+  PreviewMedia,
+} from '../api/client';
+
+interface LiveEditMonitorProps {
+  liveRender: LiveRenderPayload | null;
+  streamingTasks: MessageTask[] | null;
+  previewMedia: PreviewMedia | null;
+  originalUrl?: string | null;
+  activeJobId?: string | null;
+  capturingFrame?: boolean;
+  onCaptureLastFrame?: (jobId: string) => Promise<void>;
+  onOpenLibraryModal: () => void;
+  onToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
+}
+
+const PIPELINE_STEPS: Array<{ key: string; label: string; stages: LiveRenderStage[] }> = [
+  { key: 'prep', label: 'Prep', stages: ['preparando'] },
+  { key: 'cut', label: 'Cortes', stages: ['cortando_silencios'] },
+  { key: 'cam', label: 'Câmera', stages: ['aplicando_camera_cor'] },
+  { key: 'fx', label: 'Motion', stages: ['queimando_motion'] },
+  { key: 'enc', label: 'Encode', stages: ['codificando', 'finalizando', 'concluido'] },
+];
+
+function stageIndex(stage: LiveRenderStage): number {
+  switch (stage) {
+    case 'preparando':
+      return 0;
+    case 'cortando_silencios':
+      return 1;
+    case 'aplicando_camera_cor':
+      return 2;
+    case 'queimando_motion':
+      return 3;
+    case 'codificando':
+    case 'finalizando':
+    case 'concluido':
+      return 4;
+    default:
+      return 0;
+  }
+}
+
+function fmtSec(sec: number): string {
+  const safe = Math.max(0, sec);
+  const mins = Math.floor(safe / 60);
+  const rem = safe - mins * 60;
+  return `${String(mins).padStart(2, '0')}:${rem < 10 ? '0' : ''}${rem.toFixed(1)}`;
+}
+
+function cssGradeFilter(grade?: string): string | undefined {
+  switch (grade) {
+    case 'clean_punch':
+      return 'contrast(1.07) saturate(1.1) brightness(1.02)';
+    case 'film_warm':
+      return 'contrast(1.04) saturate(0.95) sepia(0.14)';
+    case 'moody_cinema':
+      return 'contrast(1.12) saturate(0.84) brightness(0.93)';
+    default:
+      return undefined;
+  }
+}
+
+function buildFlowPrompt(title: string, format: string, move?: string, grade?: string): string {
+  const parts = [
+    `Cena "${title}"`,
+    `formato ${format}`,
+    move && move !== 'static' ? `movimento de câmera ${move.replace('_', ' ')}` : 'câmera estável',
+    grade && grade !== 'natural' ? `paleta ${grade.replace('_', ' ')}` : 'cor natural cinematográfica',
+    'estética editorial industrial limpa, sem clichês visuais nem neon excessivo',
+  ];
+  return parts.join(', ') + '.';
+}
+
+export function LiveEditMonitor({
+  liveRender,
+  streamingTasks,
+  previewMedia,
+  originalUrl,
+  activeJobId,
+  capturingFrame = false,
+  onCaptureLastFrame,
+  onOpenLibraryModal,
+  onToast,
+}: LiveEditMonitorProps) {
+  const [manualFrameIdx, setManualFrameIdx] = useState<number | null>(null);
+  const [compareOriginal, setCompareOriginal] = useState(false);
+  const [copiedFlow, setCopiedFlow] = useState(false);
+
+  const isRenderingLive =
+    Boolean(liveRender) &&
+    liveRender?.status !== 'completed' &&
+    liveRender?.status !== 'failed' &&
+    liveRender?.stage !== 'concluido' &&
+    liveRender?.stage !== 'erro';
+
+  const isAgentWorking = Boolean(streamingTasks && streamingTasks.length > 0 && !isRenderingLive);
+
+  useEffect(() => {
+    setManualFrameIdx(null);
+  }, [liveRender?.jobId, liveRender?.activeFrameIndex]);
+
+  useEffect(() => {
+    setCompareOriginal(false);
+  }, [previewMedia?.url]);
+
+  const activeMediaSrc =
+    compareOriginal && originalUrl ? originalUrl : previewMedia?.url ?? null;
+
+  const isImagePreview = Boolean(
+    activeMediaSrc && /\.(svg|png|jpe?g|webp|gif)(\?|$)/i.test(activeMediaSrc)
+  );
+
+  async function handleCopyFlowPrompt() {
+    const prompt = buildFlowPrompt(
+      liveRender?.title || previewMedia?.title || 'Cena RIG',
+      liveRender?.format || '9:16',
+      liveRender?.cameraMove,
+      liveRender?.colorGrade
+    );
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopiedFlow(true);
+      onToast('Prompt Flow copiado para a área de transferência.', 'success');
+      setTimeout(() => setCopiedFlow(false), 1600);
+    } catch {
+      onToast('Não foi possível copiar o prompt.', 'error');
+    }
+  }
+
+  // 1. LIVE AI RENDERING MONITOR
+  if (isRenderingLive && liveRender) {
+    const frames = liveRender.previewFrames;
+    const frameIdx =
+      manualFrameIdx !== null && frames[manualFrameIdx]
+        ? manualFrameIdx
+        : liveRender.activeFrameIndex;
+    const currentFrame = frames[frameIdx] ?? null;
+    const curStep = stageIndex(liveRender.stage);
+    const gradeCss = cssGradeFilter(liveRender.colorGrade);
+
+    const aspectClass =
+      liveRender.format === '16:9'
+        ? 'aspect-video'
+        : liveRender.format === '1:1'
+          ? 'aspect-square max-h-56 mx-auto'
+          : 'aspect-[9/16] max-h-64 mx-auto';
+
+    return (
+      <div className="space-y-2.5">
+        <div
+          className={`relative w-full ${aspectClass} rounded-[5px] border border-strong bg-black overflow-hidden`}
+        >
+          {currentFrame ? (
+            <img
+              src={currentFrame}
+              alt={liveRender.title}
+              className="w-full h-full object-cover transition-all duration-300"
+              style={{
+                filter: gradeCss,
+                transform:
+                  liveRender.cameraMove === 'dolly_in'
+                    ? `scale(${(1 + liveRender.progress * 0.0012).toFixed(3)})`
+                    : undefined,
+              }}
+            />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[#0D0E10] text-mut px-3 text-center">
+              <Sparkles size={18} className="text-accent pulse-dot" />
+              <span className="font-mono-tech text-[10px]">{liveRender.stageLabel}</span>
+            </div>
+          )}
+
+          {/* Viewfinder corner crop guides */}
+          <div className="pointer-events-none absolute inset-2">
+            <span className="absolute top-0 left-0 w-3 h-3 border-t-2 border-l-2 border-accent" />
+            <span className="absolute top-0 right-0 w-3 h-3 border-t-2 border-r-2 border-accent" />
+            <span className="absolute bottom-0 left-0 w-3 h-3 border-b-2 border-l-2 border-accent" />
+            <span className="absolute bottom-0 right-0 w-3 h-3 border-b-2 border-r-2 border-accent" />
+          </div>
+
+          {/* Live HUD Top Strip */}
+          <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1.5 pointer-events-none">
+            <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-black/75 border border-white/15 font-mono-tech text-[9px] text-white">
+              <span className="w-1.5 h-1.5 rounded-full bg-accent pulse-dot" />
+              <span>AO VIVO • IA EDITANDO</span>
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-black/75 border border-white/15 font-mono-tech text-[9px] text-white/90">
+              {liveRender.progress}%
+            </span>
+          </div>
+
+          {/* Subtle Live Motion Theme Preview HUD */}
+          {liveRender.motionTheme && liveRender.motionTheme !== 'none' && (
+            <div className="pointer-events-none absolute inset-x-3 bottom-9 flex items-end justify-start">
+              {liveRender.motionTheme === 'highlight_slash' ? (
+                <div
+                  className="px-2.5 py-1 bg-black/75 border-l-4 border-accent text-white font-mono-tech text-[10px] font-semibold uppercase tracking-wide"
+                  style={{ transform: 'skewX(-12deg)' }}
+                >
+                  <span style={{ display: 'inline-block', transform: 'skewX(12deg)' }}>
+                    {liveRender.title.slice(0, 22)}
+                  </span>
+                </div>
+              ) : liveRender.motionTheme === 'cinema_hairline' ? (
+                <div className="w-full text-center space-y-1">
+                  <div className="font-serif text-[12px] text-[#F4F3EE] drop-shadow">
+                    {liveRender.title.slice(0, 24)}
+                  </div>
+                  <div className="h-[1px] w-1/2 mx-auto bg-accent" />
+                </div>
+              ) : (
+                <div className="space-y-0.5">
+                  <div className="text-[11px] font-semibold text-white drop-shadow">
+                    {liveRender.title.slice(0, 24)}
+                  </div>
+                  <div className="h-[2px] w-14 bg-accent" />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Live HUD Bottom Telemetry */}
+          <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between gap-2 font-mono-tech text-[9px] text-white/90 bg-black/70 px-1.5 py-0.5 rounded pointer-events-none">
+            <span>
+              {fmtSec(liveRender.currentTimeSec)} / {fmtSec(liveRender.totalDurationSec)}
+            </span>
+            <span>
+              {liveRender.fps !== null ? `${liveRender.fps} fps` : 'proc'}
+              {liveRender.speed ? ` • ${liveRender.speed}` : ''}
+            </span>
+          </div>
+        </div>
+
+        {/* Stage Pipeline Ticker */}
+        <div className="grid grid-cols-5 gap-1">
+          {PIPELINE_STEPS.map((step, idx) => {
+            const done = idx < curStep || liveRender.stage === 'concluido';
+            const active = idx === curStep;
+            return (
+              <div
+                key={step.key}
+                className={`py-0.5 px-1 rounded-[3px] border text-center font-mono-tech text-[8px] truncate ${
+                  active
+                    ? 'border-accent bg-accent-soft text-accent font-semibold'
+                    : done
+                      ? 'border-[var(--status-ok)]/50 bg-panel text-[var(--status-ok)]'
+                      : 'border-subtle bg-elevated text-mut'
+                }`}
+              >
+                {step.label}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Timecode Scrub Bar */}
+        <div className="space-y-1">
+          <div className="w-full h-1.5 rounded-sm bg-base border border-subtle overflow-hidden">
+            <div
+              className="h-full bg-accent transition-all duration-200"
+              style={{ width: `${Math.max(4, liveRender.progress)}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[10px] font-mono-tech text-sec">
+            <span className="truncate">{liveRender.stageLabel}</span>
+            <span className="shrink-0 text-mut">{liveRender.format}</span>
+          </div>
+        </div>
+
+        {/* Clickable Live Filmstrip */}
+        {frames.length > 0 && (
+          <div className="grid grid-cols-5 gap-1">
+            {frames.map((url, idx) => (
+              <button
+                key={url}
+                type="button"
+                onClick={() => setManualFrameIdx(idx)}
+                className={`h-9 rounded-[3px] overflow-hidden border cursor-pointer transition-all p-0 bg-black ${
+                  idx === frameIdx
+                    ? 'border-accent opacity-100'
+                    : 'border-subtle opacity-60 hover:opacity-95'
+                }`}
+                title={`Inspecionar frame ${idx + 1}`}
+              >
+                <img src={url} alt={`Frame ${idx + 1}`} className="w-full h-full object-cover" />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // 2. AGENT WORKING HUD (during chat orchestration)
+  if (isAgentWorking && streamingTasks) {
+    const runningTask =
+      [...streamingTasks].reverse().find((t) => t.status === 'running') ??
+      streamingTasks[streamingTasks.length - 1];
+
+    return (
+      <div className="space-y-2">
+        <div className="relative rounded-[5px] border border-accent/60 bg-black overflow-hidden">
+          {previewMedia?.url ? (
+            isImagePreview ? (
+              <img
+                src={previewMedia.url}
+                alt={previewMedia.title}
+                className="w-full max-h-52 object-cover opacity-70"
+              />
+            ) : (
+              <video
+                src={previewMedia.url}
+                muted
+                playsInline
+                className="w-full max-h-52 object-cover opacity-65"
+              />
+            )
+          ) : (
+            <div className="py-10 flex flex-col items-center justify-center gap-2 bg-[#0D0E10]">
+              <Sparkles size={18} className="text-accent pulse-dot" />
+            </div>
+          )}
+
+          <div className="absolute inset-x-2 top-2 flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-black/80 border border-accent/60 font-mono-tech text-[9px] text-white">
+              <span className="w-1.5 h-1.5 rounded-full bg-accent pulse-dot" />
+              <span>AGENTE TRABALHANDO</span>
+            </span>
+          </div>
+
+          <div className="absolute inset-x-2 bottom-2 px-2 py-1.5 rounded bg-black/80 border border-white/15 font-mono-tech text-[10px] text-white truncate">
+            {runningTask ? `● ${runningTask.label}${runningTask.detail ? ` — ${runningTask.detail}` : ''}` : 'Analisando pedido...'}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 3. STANDARD PLAYER (with Editado/Original compare, Save Last Frame & Copy Flow Prompt)
+  if (activeMediaSrc && previewMedia) {
+    return (
+      <div className="space-y-2">
+        <div className="relative">
+          {isImagePreview ? (
+            <img
+              src={activeMediaSrc}
+              alt={previewMedia.title}
+              className="w-full max-h-60 object-contain rounded-[5px] border border-subtle bg-black"
+            />
+          ) : (
+            <video
+              key={activeMediaSrc}
+              src={activeMediaSrc}
+              controls
+              playsInline
+              className="w-full max-h-60 rounded-[5px] border border-subtle bg-black"
+            />
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="font-medium text-main truncate">{previewMedia.title}</span>
+          {previewMedia.handle && (
+            <span className="font-mono-tech text-[10px] text-accent shrink-0">
+              {previewMedia.handle}
+            </span>
+          )}
+        </div>
+        {previewMedia.subtitle && (
+          <div className="font-mono-tech text-[10px] text-mut">{previewMedia.subtitle}</div>
+        )}
+
+        {/* Flow Studio Utility Strip */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          {originalUrl && originalUrl !== previewMedia.url && (
+            <div className="inline-flex rounded-[4px] border border-subtle bg-base p-0.5">
+              <button
+                type="button"
+                onClick={() => setCompareOriginal(false)}
+                className={`px-1.5 py-0.5 rounded-[3px] font-mono-tech text-[9px] cursor-pointer ${
+                  !compareOriginal ? 'bg-accent-soft text-accent' : 'text-sec'
+                }`}
+              >
+                Editado
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompareOriginal(true)}
+                className={`px-1.5 py-0.5 rounded-[3px] font-mono-tech text-[9px] cursor-pointer ${
+                  compareOriginal ? 'bg-elevated text-main' : 'text-sec'
+                }`}
+              >
+                Original
+              </button>
+            </div>
+          )}
+
+          {activeJobId && onCaptureLastFrame && !isImagePreview && (
+            <button
+              type="button"
+              disabled={capturingFrame}
+              onClick={() => void onCaptureLastFrame(activeJobId)}
+              className="btn-tactile !py-1 !px-2 font-mono-tech text-[9px]"
+              title="Salvar último frame como ingrediente @ para a próxima cena (estilo Google Flow)"
+            >
+              <Camera size={11} />
+              <span>{capturingFrame ? 'Salvando...' : 'Último Frame'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void handleCopyFlowPrompt()}
+            className="btn-tactile !py-1 !px-2 font-mono-tech text-[9px]"
+            title="Copiar prompt cinematográfico pronto para o Google Flow"
+          >
+            {copiedFlow ? <Check size={11} /> : <Copy size={11} />}
+            <span>{copiedFlow ? 'Copiado' : 'Prompt Flow'}</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. EMPTY STATE
+  return (
+    <button
+      type="button"
+      onClick={onOpenLibraryModal}
+      className="w-full py-7 px-3 rounded-[5px] border border-dashed border-strong bg-elevated/50 hover-elevated flex flex-col items-center justify-center gap-2 text-center cursor-pointer"
+    >
+      <FolderOpen size={18} className="text-mut" />
+      <div className="text-xs text-sec">Nenhum vídeo no Monitor ao Vivo</div>
+      <div className="font-mono-tech text-[10px] text-accent">
+        Abrir biblioteca para selecionar
+      </div>
+    </button>
+  );
+}

@@ -35,10 +35,47 @@ export type CaptionStyle =
 export type CaptionSize = 'sm' | 'md' | 'lg';
 export type ColorGradePreset = 'natural' | 'clean_punch' | 'film_warm' | 'moody_cinema';
 export type EditLevel = 'minimal' | 'moderate' | 'editorial' | 'dynamic';
+export type CameraMove = 'static' | 'dolly_in' | 'pan_left' | 'pan_right' | 'handheld';
+export type FlowTransition = 'cut' | 'fade';
 
 export const TOKEN_ECONOMY_MODES = ['ultra_eco', 'balanced', 'quality'] as const;
 export const RENDER_QUALITY_PRESETS = ['draft', 'standard', 'master'] as const;
 export const CAPTION_SIZES = ['sm', 'md', 'lg'] as const;
+export const CAMERA_MOVES = ['static', 'dolly_in', 'pan_left', 'pan_right', 'handheld'] as const;
+
+export type LiveRenderStage =
+  | 'preparando'
+  | 'cortando_silencios'
+  | 'aplicando_camera_cor'
+  | 'queimando_motion'
+  | 'codificando'
+  | 'finalizando'
+  | 'concluido'
+  | 'erro';
+
+export interface LiveRenderPayload {
+  jobId: string;
+  engine: EngineId;
+  title: string;
+  status: RenderStatus;
+  stage: LiveRenderStage;
+  stageLabel: string;
+  progress: number;
+  currentTimeSec: number;
+  totalDurationSec: number;
+  fps: number | null;
+  speed: string | null;
+  format: string;
+  motionTheme?: MotionTheme;
+  colorGrade?: ColorGradePreset;
+  cameraMove?: CameraMove;
+  captionSize?: CaptionSize;
+  previewFrames: string[];
+  activeFrameIndex: number;
+  outputUrl?: string | null;
+  originalUrl?: string | null;
+  error?: string | null;
+}
 
 export interface MessageUsage {
   inputTokens: number;
@@ -320,6 +357,8 @@ export interface ClipMotionOptions {
   captionSize?: CaptionSize;
   colorGrade?: ColorGradePreset;
   punchInCuts?: boolean;
+  cameraMove?: CameraMove;
+  ingredientHandles?: string[];
   fadeInOut?: boolean;
   keepOriginalAspect?: boolean;
   silenceNoiseDb?: number;

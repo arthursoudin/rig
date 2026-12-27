@@ -1,7 +1,19 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
-import { ENGINE_IDS, type EngineId, type RenderJob, type RenderStatus, type ReviewStatus } from '../types.js';
+import { resolveSafeStoragePath } from '../config.js';
+import { extractLastFrame, generateThumbnail, stitchClips } from '../media/ffmpeg.js';
+import {
+  ENGINE_IDS,
+  type EngineId,
+  type FlowTransition,
+  type LibraryCategory,
+  type RenderJob,
+  type RenderStatus,
+  type ReviewStatus,
+} from '../types.js';
 import { safeJsonParse, type RouteDeps } from './context.js';
 
 const engineSchema = z.enum(ENGINE_IDS);
@@ -14,6 +26,14 @@ const createJobSchema = z.object({
   title: z.string().trim().min(1).max(200),
   input_path: z.string().trim().max(500).nullable().optional(),
   params: z.record(z.unknown()).optional(),
+});
+
+const stitchSchema = z.object({
+  engine: engineSchema,
+  jobIds: z.array(z.string().trim().min(1)).optional(),
+  title: z.string().trim().max(160).optional(),
+  format: z.enum(['9:16', '16:9', '1:1']).optional(),
+  transition: z.enum(['cut', 'fade']).optional(),
 });
 
 const updateJobSchema = z.object({
@@ -40,6 +60,18 @@ interface QueueRow {
   error_message: string | null;
   created_at: string;
   updated_at: string;
+}
+
+function slugifyHandle(raw: string): string {
+  return (
+    raw
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 48) || 'cena'
+  );
 }
 
 function mapQueueRow(row: QueueRow): RenderJob {
@@ -157,6 +189,248 @@ export function createQueueRouter(deps: RouteDeps): Router {
       deps.events.emit('queue:updated', { action: 'created', job });
       deps.queueWorker?.wake();
       res.status(201).json(job);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Register /stitch BEFORE /:id routes so Express does not treat "stitch" as an ID
+  router.post('/stitch', async (req, res, next) => {
+    try {
+      const parsed = stitchSchema.parse(req.body);
+      let rows: QueueRow[];
+      if (parsed.jobIds && parsed.jobIds.length > 0) {
+        rows = parsed.jobIds
+          .map(
+            (id) =>
+              deps.db
+                .prepare(`SELECT * FROM render_queue WHERE id = ? AND engine = ?`)
+                .get(id, parsed.engine) as QueueRow | undefined
+          )
+          .filter((r): r is QueueRow => Boolean(r));
+      } else {
+        rows = deps.db
+          .prepare(
+            `SELECT * FROM render_queue WHERE engine = ? AND status = 'completed' AND output_path IS NOT NULL
+             ORDER BY created_at ASC`
+          )
+          .all(parsed.engine) as QueueRow[];
+      }
+
+      const inputs: string[] = [];
+      for (const row of rows) {
+        if (row.status !== 'completed' || !row.output_path) continue;
+        const full = resolveSafeStoragePath(deps.storageDir, row.output_path);
+        if (full && fs.existsSync(full)) {
+          inputs.push(full);
+        }
+      }
+
+      const minRequired = parsed.jobIds && parsed.jobIds.length === 1 ? 1 : 2;
+      if (inputs.length < minRequired) {
+        res.status(400).json({
+          error:
+            inputs.length === 0
+              ? 'Nenhum clipe concluído com arquivo no disco para costurar.'
+              : 'Conclua pelo menos 2 clipes para costurar uma sequência.',
+        });
+        return;
+      }
+
+      const aspectRatio = parsed.format ?? '9:16';
+      const transition: FlowTransition = parsed.transition ?? 'cut';
+      const title = parsed.title?.trim() || `Sequência Flow (${inputs.length} cenas)`;
+      const jobId = crypto.randomUUID();
+      const filename = `${Date.now()}-${jobId.slice(0, 8)}-${slugifyHandle(title)}.mp4`;
+      const relOutput = path.posix.join('exports', filename);
+      const fullOutput = path.join(deps.storageDir, relOutput);
+
+      const result = await stitchClips({
+        inputs,
+        outputPath: fullOutput,
+        aspectRatio,
+        transition,
+      });
+
+      const thumbRel = path.posix.join('assets', `thumb-${jobId.slice(0, 8)}.jpg`);
+      const thumbOk = await generateThumbnail(
+        fullOutput,
+        path.join(deps.storageDir, thumbRel)
+      );
+      const thumbnailUrl = thumbOk ? `/storage/${thumbRel}` : undefined;
+
+      const now = new Date().toISOString();
+      const paramsJson = JSON.stringify({
+        format: aspectRatio,
+        transition,
+        stitchedFrom: rows.map((r) => r.id),
+        clipCount: result.clipCount,
+        durationSec: result.durationSec,
+        ...(thumbnailUrl ? { thumbnailUrl } : {}),
+      });
+
+      deps.db
+        .prepare(
+          `INSERT INTO render_queue (
+            id, conversation_id, engine, title, status, review_status, progress, input_path, output_path, params_json, error_message, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, 'completed', 'pending', 100, NULL, ?, ?, NULL, ?, ?)`
+        )
+        .run(
+          jobId,
+          rows[0]?.conversation_id ?? null,
+          parsed.engine,
+          title,
+          relOutput,
+          paramsJson,
+          now,
+          now
+        );
+
+      const category: LibraryCategory =
+        parsed.engine === 'editor' ? 'generated_clips' : 'assets_gameplays';
+      const libId = crypto.randomUUID();
+      const baseHandle = slugifyHandle(title);
+      let handle = baseHandle;
+      let suffix = 2;
+      while (
+        deps.db
+          .prepare(`SELECT 1 FROM library_items WHERE engine = ? AND handle = ?`)
+          .get(parsed.engine, handle)
+      ) {
+        handle = `${baseHandle}_${suffix}`;
+        suffix += 1;
+      }
+
+      deps.db
+        .prepare(
+          `INSERT INTO library_items (id, engine, category, name, handle, file_path, metadata_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          libId,
+          parsed.engine,
+          category,
+          title,
+          handle,
+          relOutput,
+          JSON.stringify({
+            mimeType: 'video/mp4',
+            sizeBytes: result.sizeBytes,
+            durationSec: result.durationSec,
+            format: aspectRatio,
+            transition,
+            clipCount: result.clipCount,
+            stitched: true,
+            ...(thumbnailUrl ? { thumbnailUrl } : {}),
+            renderJobId: jobId,
+          }),
+          now
+        );
+
+      const jobRow = deps.db
+        .prepare(`SELECT * FROM render_queue WHERE id = ?`)
+        .get(jobId) as QueueRow;
+      const job = mapQueueRow(jobRow);
+      deps.events.emit('queue:updated', { action: 'stitched', job });
+      deps.events.emit('library:updated', { action: 'stitched', id: libId });
+      res.status(201).json({
+        ok: true,
+        job,
+        outputUrl: job.output_url,
+        clipCount: result.clipCount,
+        durationSec: result.durationSec,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/:id/capture-frame', async (req, res, next) => {
+    try {
+      const existing = deps.db
+        .prepare(`SELECT * FROM render_queue WHERE id = ?`)
+        .get(req.params.id) as QueueRow | undefined;
+      if (!existing) {
+        res.status(404).json({ error: 'Job da fila não encontrado.' });
+        return;
+      }
+      if (existing.status !== 'completed' || !existing.output_path) {
+        res.status(400).json({ error: 'O clipe ainda não possui arquivo renderizado.' });
+        return;
+      }
+      const fullVideo = resolveSafeStoragePath(deps.storageDir, existing.output_path);
+      if (!fullVideo || !fs.existsSync(fullVideo)) {
+        res.status(404).json({ error: 'Arquivo do clipe não encontrado no disco.' });
+        return;
+      }
+
+      const libId = crypto.randomUUID();
+      const shortId = libId.slice(0, 8);
+      const relFrame = path.posix.join('assets', `frame-${shortId}.jpg`);
+      const fullFrame = path.join(deps.storageDir, relFrame);
+      const ok = await extractLastFrame(fullVideo, fullFrame);
+      if (!ok) {
+        res.status(500).json({ error: 'Não foi possível extrair o último frame.' });
+        return;
+      }
+
+      const stat = fs.statSync(fullFrame);
+      const name = `Frame ${existing.title.slice(0, 36)}`;
+      const baseHandle = `frame_${slugifyHandle(existing.title).slice(0, 36)}`;
+      let handle = baseHandle;
+      let suffix = 2;
+      while (
+        deps.db
+          .prepare(`SELECT 1 FROM library_items WHERE engine = ? AND handle = ?`)
+          .get(existing.engine, handle)
+      ) {
+        handle = `${baseHandle}_${suffix}`;
+        suffix += 1;
+      }
+      const category: LibraryCategory =
+        existing.engine === 'editor' ? 'raw_videos' : 'assets_gameplays';
+      const now = new Date().toISOString();
+      const metadata = {
+        mimeType: 'image/jpeg',
+        sizeBytes: stat.size,
+        isIngredient: true,
+        capturedFromJobId: existing.id,
+        thumbnailUrl: `/storage/${relFrame}`,
+      };
+
+      deps.db
+        .prepare(
+          `INSERT INTO library_items (id, engine, category, name, handle, file_path, metadata_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          libId,
+          existing.engine,
+          category,
+          name,
+          handle,
+          relFrame,
+          JSON.stringify(metadata),
+          now
+        );
+
+      const item = {
+        id: libId,
+        engine: existing.engine,
+        category,
+        name,
+        handle,
+        file_path: relFrame,
+        file_url: `/api/library/${libId}/file`,
+        metadata,
+        created_at: now,
+      };
+      deps.events.emit('library:updated', { action: 'frame_captured', item });
+      res.status(201).json({
+        ok: true,
+        item,
+        frameUrl: `/storage/${relFrame}`,
+      });
     } catch (err) {
       next(err);
     }

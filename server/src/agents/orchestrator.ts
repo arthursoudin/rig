@@ -251,6 +251,15 @@ function normalizeSkillPreset(raw: unknown): SkillPreset | null {
     preset.captionSize = src.captionSize as CaptionSize;
   }
   if (
+    src.cameraMove === 'static' ||
+    src.cameraMove === 'dolly_in' ||
+    src.cameraMove === 'pan_left' ||
+    src.cameraMove === 'pan_right' ||
+    src.cameraMove === 'handheld'
+  ) {
+    preset.cameraMove = src.cameraMove;
+  }
+  if (
     typeof src.colorGrade === 'string' &&
     VALID_COLOR_GRADES.has(src.colorGrade as ColorGradePreset)
   ) {

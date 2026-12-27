@@ -6,6 +6,7 @@ import {
   type AccentId,
   type AgentStreamPayload,
   type EngineId,
+  type LiveRenderPayload,
   type PageId,
   type RigSettings,
   type SettingsPatch,
@@ -29,6 +30,7 @@ export function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [agentStream, setAgentStream] = useState<AgentStreamPayload | null>(null);
+  const [liveRender, setLiveRender] = useState<LiveRenderPayload | null>(null);
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
   const [pendingSlashCommand, setPendingSlashCommand] = useState<string | null>(null);
@@ -109,6 +111,9 @@ export function App() {
       onMemoriesUpdated: bump,
       onTimelineUpdated: bump,
       onQueueUpdated: bump,
+      onRenderLive: (payload) => {
+        setLiveRender(payload);
+      },
       onAgentStream: (payload) => {
         setAgentStream(payload);
       },
@@ -271,6 +276,7 @@ export function App() {
             tokenEconomy={settings.token_economy}
             refreshTick={refreshTick}
             agentStream={agentStream}
+            liveRender={liveRender}
             leftDrawerOpen={leftDrawerOpen}
             rightDrawerOpen={rightDrawerOpen}
             pendingSlashCommand={pendingSlashCommand}

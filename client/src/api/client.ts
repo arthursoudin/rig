@@ -35,6 +35,47 @@ export type CaptionStyle =
 export type CaptionSize = 'sm' | 'md' | 'lg';
 export type ColorGradePreset = 'natural' | 'clean_punch' | 'film_warm' | 'moody_cinema';
 export type EditLevel = 'minimal' | 'moderate' | 'editorial' | 'dynamic';
+export type CameraMove = 'static' | 'dolly_in' | 'pan_left' | 'pan_right' | 'handheld';
+export type FlowTransition = 'cut' | 'fade';
+export type FlowAssetKind =
+  | 'storyboard_frame'
+  | 'ingredient'
+  | 'title_card'
+  | 'moodboard';
+
+export type LiveRenderStage =
+  | 'preparando'
+  | 'cortando_silencios'
+  | 'aplicando_camera_cor'
+  | 'queimando_motion'
+  | 'codificando'
+  | 'finalizando'
+  | 'concluido'
+  | 'erro';
+
+export interface LiveRenderPayload {
+  jobId: string;
+  engine: EngineId;
+  title: string;
+  status: RenderStatus;
+  stage: LiveRenderStage;
+  stageLabel: string;
+  progress: number;
+  currentTimeSec: number;
+  totalDurationSec: number;
+  fps: number | null;
+  speed: string | null;
+  format: string;
+  motionTheme?: MotionTheme;
+  colorGrade?: ColorGradePreset;
+  cameraMove?: CameraMove;
+  captionSize?: CaptionSize;
+  previewFrames: string[];
+  activeFrameIndex: number;
+  outputUrl?: string | null;
+  originalUrl?: string | null;
+  error?: string | null;
+}
 
 export interface LearnedStyleBlueprint {
   styleKey: string;
@@ -382,6 +423,7 @@ export interface EditPlanItem {
   captionSize?: CaptionSize;
   colorGrade?: ColorGradePreset;
   punchInCuts?: boolean;
+  cameraMove?: CameraMove;
   fadeInOut?: boolean;
   keepOriginalAspect?: boolean;
   silenceNoiseDb?: number;
@@ -968,6 +1010,48 @@ export const rigApi = {
       body: JSON.stringify(payload),
     }),
   getMcpConfig: () => requestJson<McpConfigResponse>('/api/integrations/mcp/config'),
+
+  stitchQueue: (payload: {
+    engine: EngineId;
+    jobIds?: string[];
+    title?: string;
+    format?: '9:16' | '16:9' | '1:1';
+    transition?: FlowTransition;
+  }) =>
+    requestJson<{
+      ok: boolean;
+      job: RenderJob;
+      outputUrl: string | null;
+      clipCount: number;
+      durationSec: number;
+    }>('/api/queue/stitch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  captureLastFrame: (jobId: string) =>
+    requestJson<{ ok: boolean; item: LibraryItem; frameUrl: string }>(
+      `/api/queue/${encodeURIComponent(jobId)}/capture-frame`,
+      { method: 'POST' }
+    ),
+
+  createFlowAsset: (payload: {
+    engine: EngineId;
+    kind: FlowAssetKind;
+    prompt: string;
+    title?: string;
+    aspect?: '9:16' | '16:9' | '1:1';
+    accentHex?: string;
+  }) =>
+    requestJson<{
+      ok: boolean;
+      item: LibraryItem;
+      fileUrl: string;
+      source: 'gemini' | 'local-svg';
+    }>('/api/library/flow-asset', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
 
 export interface AgentStreamPayload {
@@ -988,6 +1072,7 @@ export interface RigEventHandlers {
   onMemoriesUpdated?: (payload: unknown) => void;
   onTimelineUpdated?: (payload: unknown) => void;
   onQueueUpdated?: (payload: unknown) => void;
+  onRenderLive?: (payload: LiveRenderPayload) => void;
   onAgentStream?: (payload: AgentStreamPayload) => void;
   onConnectionChange?: (connected: boolean) => void;
 }
@@ -1053,6 +1138,15 @@ export function subscribeEvents(handlers: RigEventHandlers): () => void {
       handlers.onQueueUpdated?.(JSON.parse((event as MessageEvent).data));
     } catch {
       handlers.onQueueUpdated?.(null);
+    }
+  });
+
+  source.addEventListener('render:live', (event) => {
+    try {
+      const data = JSON.parse((event as MessageEvent).data) as LiveRenderPayload;
+      handlers.onRenderLive?.(data);
+    } catch {
+      // Ignore malformed live render payload
     }
   });
 

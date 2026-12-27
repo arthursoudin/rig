@@ -3,12 +3,16 @@ import {
   isVideoItem,
   rigApi,
   type AgentStreamPayload,
+  type CameraMove,
   type Conversation,
   type EditPlanItem,
   type EngineId,
   type EngineMeta,
+  type FlowAssetKind,
+  type FlowTransition,
   type LearnedStyleBlueprint,
   type LibraryItem,
+  type LiveRenderPayload,
   type MemoryCategory,
   type MemoryItem,
   type MemoryScope,
@@ -35,6 +39,7 @@ interface WorkbenchPageProps {
   tokenEconomy: TokenEconomyMode;
   refreshTick: number;
   agentStream: AgentStreamPayload | null;
+  liveRender: LiveRenderPayload | null;
   leftDrawerOpen: boolean;
   rightDrawerOpen: boolean;
   pendingSlashCommand: string | null;
@@ -62,6 +67,7 @@ export function WorkbenchPage({
   tokenEconomy,
   refreshTick,
   agentStream,
+  liveRender,
   leftDrawerOpen,
   rightDrawerOpen,
   pendingSlashCommand,
@@ -264,6 +270,19 @@ export function WorkbenchPage({
       setStreamingTasks(null);
     }
   }, [agentStream]);
+
+  // Auto-load live rendered output into preview player when a render completes for the active engine
+  useEffect(() => {
+    if (!liveRender) return;
+    if (liveRender.engine !== activeEngine) return;
+    if (liveRender.stage === 'concluido' && liveRender.outputUrl) {
+      setPreviewMedia({
+        title: liveRender.title,
+        url: liveRender.outputUrl,
+        subtitle: `Renderizado ao vivo (${liveRender.format})`,
+      });
+    }
+  }, [liveRender, activeEngine]);
 
   // Handle "Executar no Chat" handoff from WorkflowsPage
   useEffect(() => {
@@ -824,6 +843,100 @@ export function WorkbenchPage({
     }
   }
 
+  async function handleCreateFlowAsset(payload: {
+    kind: FlowAssetKind;
+    prompt: string;
+    title?: string;
+    aspect?: '9:16' | '16:9' | '1:1';
+  }) {
+    try {
+      const res = await rigApi.createFlowAsset({
+        engine: activeEngine,
+        kind: payload.kind,
+        prompt: payload.prompt,
+        title: payload.title,
+        aspect: payload.aspect,
+      });
+      await loadLibrary();
+      setPreviewMedia({
+        title: res.item.name,
+        url: res.fileUrl,
+        handle: `@${res.item.handle}`,
+        subtitle:
+          res.source === 'gemini'
+            ? 'Flow Studio • Gemini'
+            : 'Flow Studio • SVG editorial local',
+      });
+      onToast(
+        `Asset @${res.item.handle} gerado (${res.source === 'gemini' ? 'Gemini' : 'SVG editorial local'}).`,
+        'success'
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Erro ao gerar asset no Flow Studio.',
+        'error'
+      );
+    }
+  }
+
+  async function handleUpdateJobCamera(jobId: string, cameraMove: CameraMove) {
+    try {
+      await rigApi.updateQueueJob(jobId, { params: { cameraMove } });
+      await loadQueue();
+      onToast(`Movimento de câmera atualizado: ${cameraMove}.`, 'info');
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Erro ao atualizar câmera.',
+        'error'
+      );
+    }
+  }
+
+  async function handleCaptureLastFrame(jobId: string) {
+    try {
+      const res = await rigApi.captureLastFrame(jobId);
+      await loadLibrary();
+      onToast(`Frame capturado como @${res.item.handle}.`, 'success');
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Erro ao capturar último frame.',
+        'error'
+      );
+    }
+  }
+
+  async function handleStitchSceneBuilder(payload: {
+    jobIds: string[];
+    transition: FlowTransition;
+    format: '9:16' | '16:9' | '1:1';
+  }) {
+    try {
+      const res = await rigApi.stitchQueue({
+        engine: activeEngine,
+        jobIds: payload.jobIds,
+        transition: payload.transition,
+        format: payload.format,
+      });
+      await Promise.all([loadQueue(), loadLibrary()]);
+      if (res.outputUrl) {
+        setPreviewMedia({
+          title: res.job.title,
+          url: res.outputUrl,
+          subtitle: `Sequência Flow (${res.clipCount} cenas • ${Math.round(res.durationSec)}s)`,
+        });
+      }
+      onToast(
+        `Sequência costurada (${res.clipCount} cenas • ${Math.round(res.durationSec)}s).`,
+        'success'
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Erro ao costurar sequência.',
+        'error'
+      );
+    }
+  }
+
   return (
     <section className="h-full flex relative overflow-hidden">
       <MobileDrawerBackdrop
@@ -890,7 +1003,12 @@ export function WorkbenchPage({
           activeEngine={activeEngine}
           preferences={preferences}
           memories={memories}
+          libraryItems={allEngineLibrary}
           previewMedia={previewMedia}
+          liveRender={
+            liveRender && liveRender.engine === activeEngine ? liveRender : null
+          }
+          streamingTasks={streamingTasks}
           queueItems={queueItems}
           queueSummary={queueSummary}
           onAddPreference={handleAddPreference}
@@ -899,7 +1017,12 @@ export function WorkbenchPage({
           onAddMemory={handleAddMemory}
           onUpdateMemory={handleUpdateMemory}
           onDeleteMemory={handleDeleteMemory}
+          onCreateFlowAsset={handleCreateFlowAsset}
+          onInsertHandle={handleInsertHandle}
           onReviewJob={handleReviewJob}
+          onUpdateJobCamera={handleUpdateJobCamera}
+          onCaptureLastFrame={handleCaptureLastFrame}
+          onStitchSceneBuilder={handleStitchSceneBuilder}
           onRetryJob={handleRetryJob}
           onDeleteJob={handleDeleteJob}
           onSelectPreview={setPreviewMedia}
@@ -910,6 +1033,7 @@ export function WorkbenchPage({
             setLibraryModalOpen(true);
           }}
           onCloseMobile={onCloseDrawers}
+          onToast={onToast}
         />
       </MobileDrawer>
 

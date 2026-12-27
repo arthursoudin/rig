@@ -9,6 +9,7 @@ import { forgeSkillOnDemand, learnVideoStyleHabit } from '../agents/tools.js';
 import { MAX_UPLOAD_BYTES, resolveSafeStoragePath } from '../config.js';
 import { seedStarterSkills } from '../db/index.js';
 import { generateThumbnail } from '../media/ffmpeg.js';
+import { generateDesignAsset } from '../media/flowStudio.js';
 import {
   CATEGORY_STORAGE_SUBDIR,
   ENGINE_IDS,
@@ -51,6 +52,15 @@ const forgeSkillSchema = z.object({
   prompt: z.string().trim().max(600).optional(),
   preset: z.record(z.unknown()).optional(),
   conversation_id: z.string().trim().max(120).optional(),
+});
+
+const flowAssetSchema = z.object({
+  engine: engineSchema,
+  kind: z.enum(['storyboard_frame', 'ingredient', 'title_card', 'moodboard']),
+  prompt: z.string().trim().min(1).max(600),
+  title: z.string().trim().max(120).optional(),
+  aspect: z.enum(['9:16', '16:9', '1:1']).optional(),
+  accentHex: z.string().trim().max(16).optional(),
 });
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -437,6 +447,26 @@ export function createLibraryRouter(deps: RouteDeps): Router {
         res.status(400).json({ ok: false, error: result.error });
         return;
       }
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/flow-asset', async (req, res, next) => {
+    try {
+      const parsed = flowAssetSchema.parse(req.body);
+      const result = await generateDesignAsset({
+        db: deps.db,
+        storageDir: deps.storageDir,
+        events: deps.events,
+        engine: parsed.engine,
+        kind: parsed.kind,
+        prompt: parsed.prompt,
+        title: parsed.title,
+        aspect: parsed.aspect,
+        accentHex: parsed.accentHex,
+      });
       res.status(201).json(result);
     } catch (err) {
       next(err);

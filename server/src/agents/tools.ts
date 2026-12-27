@@ -11,6 +11,10 @@ import {
   probeMedia,
 } from '../media/ffmpeg.js';
 import {
+  generateDesignAsset,
+  type FlowAssetKind,
+} from '../media/flowStudio.js';
+import {
   analyzeVideoStyle,
   formatLearnedStyleMemory,
   parseLearnedStylePreset,
@@ -21,6 +25,7 @@ import { transcribeAudio, type WhisperTranscriptSegment } from '../media/whisper
 import type { EventBus } from '../services/events.js';
 import { readRawSettings } from '../services/settingsStore.js';
 import type {
+  CameraMove,
   CaptionSize,
   ClipMotionOptions,
   EditLevel,
@@ -212,6 +217,21 @@ export const RIG_TOOL_DEFINITIONS: ReadonlyArray<RigToolDefinition> = [
         preset: { type: 'object', description: 'Preset opcional.' },
       },
       required: ['name'],
+    },
+  },
+  {
+    name: 'generate_design_asset',
+    description:
+      'Gera storyboard, ingrediente visual, card de título ou moodboard estilo Flow (Gemini ou SVG editorial local) e salva na biblioteca.',
+    parameters: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', description: 'storyboard_frame | ingredient | title_card | moodboard' },
+        prompt: { type: 'string', description: 'Descrição visual.' },
+        title: { type: 'string', description: 'Título opcional.' },
+        aspect: { type: 'string', description: '9:16 | 16:9 | 1:1' },
+      },
+      required: ['kind', 'prompt'],
     },
   },
 ];
@@ -929,6 +949,13 @@ export async function executeRigTool(
             ...(typeof entry.punchInCuts === 'boolean'
               ? { punchInCuts: entry.punchInCuts }
               : {}),
+            ...(entry.cameraMove === 'static' ||
+            entry.cameraMove === 'dolly_in' ||
+            entry.cameraMove === 'pan_left' ||
+            entry.cameraMove === 'pan_right' ||
+            entry.cameraMove === 'handheld'
+              ? { cameraMove: entry.cameraMove as CameraMove }
+              : {}),
             ...(typeof entry.fadeInOut === 'boolean'
               ? { fadeInOut: entry.fadeInOut }
               : {}),
@@ -1297,6 +1324,41 @@ export async function executeRigTool(
         handle: `@${forged.item.handle}`,
         name: forged.item.name,
         reused: Boolean(forged.reused),
+      };
+    }
+
+    case 'generate_design_asset': {
+      const validKinds = new Set<FlowAssetKind>([
+        'storyboard_frame',
+        'ingredient',
+        'title_card',
+        'moodboard',
+      ]);
+      const rawKind = String(args.kind ?? 'storyboard_frame').trim() as FlowAssetKind;
+      const kind: FlowAssetKind = validKinds.has(rawKind) ? rawKind : 'storyboard_frame';
+      const promptText = typeof args.prompt === 'string' ? args.prompt.trim() : '';
+      if (!promptText) {
+        return { ok: false, error: 'Informe "prompt" para gerar o asset de design.' };
+      }
+      const rawAspect = String(args.aspect ?? '9:16').trim();
+      const aspect: '9:16' | '16:9' | '1:1' =
+        rawAspect === '16:9' || rawAspect === '1:1' ? rawAspect : '9:16';
+      const res = await generateDesignAsset({
+        db: ctx.db,
+        storageDir: ctx.storageDir,
+        events: ctx.events,
+        engine: ctx.engine,
+        kind,
+        prompt: promptText,
+        title: typeof args.title === 'string' ? args.title : undefined,
+        aspect,
+      });
+      return {
+        ok: true,
+        library_item_id: res.item.id,
+        handle: `@${res.item.handle}`,
+        file_url: res.fileUrl,
+        source: res.source,
       };
     }
 

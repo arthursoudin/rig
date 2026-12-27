@@ -99,6 +99,12 @@ export function selectToolsForTurn(
     ) {
       return false;
     }
+    if (
+      tool.name === 'generate_design_asset' &&
+      !/(design|storyboard|moodboard|ingrediente|capa|card|flow|visual|t[ií]tulo|thumb)/i.test(lower)
+    ) {
+      return false;
+    }
 
     return true;
   });
