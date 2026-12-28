@@ -8,8 +8,7 @@ import type { RenderQualityPreset, UiClickEvent } from '../types.js';
 export type Motion3dPreset =
   | 'hero_tilt_3d'
   | 'cursor_click_zoom'
-  | 'orbit_showcase'
-  | 'floating_cards_3d';
+  | 'orbit_showcase';
 
 export interface Render3dShowcaseOptions {
   inputPath: string;
@@ -73,7 +72,7 @@ function resolveDimensions(
 
 const MOTION_3D_PY_SCRIPT = `
 import json, math, os, subprocess, sys
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 cfg = json.loads(sys.argv[1])
 input_path = cfg["inputPath"]
@@ -405,7 +404,7 @@ for i in range(TOTAL_FRAMES):
         ty = float_y - (fy - 0.5) * CARD_H * (cam_zoom - 1.0) * 0.65
         cursor_state = (cursor_pos, press, ripples)
     else:
-        # hero_tilt_3d / floating_cards_3d
+        # hero_tilt_3d
         eu = ease_out_cubic(min(1.0, u * 1.35))
         ry = -16.0 + 21.0 * eu
         rx = 9.0 - 7.0 * eu
@@ -436,7 +435,6 @@ for i in range(TOTAL_FRAMES):
         fill=(255, 255, 255, 24 if THEME == "light" else 18),
     )
     sheen = sheen.filter(ImageFilter.GaussianBlur(radius=14))
-    from PIL import ImageChops
     s_alpha = ImageChops.multiply(sheen.split()[3], CARD_MASK)
     sheen.putalpha(s_alpha)
     card_rgba = Image.alpha_composite(card_rgba, sheen)
@@ -497,6 +495,11 @@ export async function render3dUiShowcase(
   fs.mkdirSync(path.dirname(options.outputPath), { recursive: true });
 
   const ext = path.extname(options.inputPath).toLowerCase();
+  if (ext === '.svg') {
+    throw new Error(
+      'Motion 3D não suporta arquivos SVG diretamente. Use uma imagem PNG/JPG/WebP ou vídeo.'
+    );
+  }
   const isImage = IMAGE_EXTS.has(ext);
   const probe = await probeMedia(options.inputPath).catch(() => null);
 

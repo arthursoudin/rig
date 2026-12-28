@@ -179,6 +179,89 @@ interface CachedMcpServerTools {
   toolNames: Map<string, string>;
 }
 
+const SKILL_STOPWORDS = new Set([
+  'com', 'para', 'uma', 'uns', 'umas', 'que', 'esse', 'essa', 'este', 'esta',
+  'isso', 'quero', 'faz', 'fazer', 'video', 'videos', 'meu', 'minha', 'como',
+  'mais', 'por', 'dos', 'das', 'nos', 'nas', 'sem', 'sobre', 'aqui', 'the',
+  'and', 'for', 'with', 'this', 'that', 'make', 'create', 'edit',
+]);
+
+const SKILL_INTENT_ALIASES: ReadonlyArray<{ handle: string; patterns: RegExp[] }> = [
+  { handle: 'demo_tela_cursor', patterns: [/\b(cursor|clique|cliques|click|demo|tutorial|saas|interface|tela)\b/i] },
+  { handle: 'showcase_produto_3d', patterns: [/\b(3d|showcase|perspectiva|tilt|orbit|orbita|produto|app)\b/i] },
+  { handle: 'launch_motion_3d', patterns: [/\b(launch|lancamento|teaser|3d|showcase|perspectiva)\b/i] },
+  { handle: 'ui_story_vertical', patterns: [/\b(ui\s*story|story|vertical|9[:x]16|reels)\b/i] },
+  { handle: 'podcast_clipper', patterns: [/\b(podcast|live|entrevista|cortes?)\b/i] },
+  { handle: 'viral_shorts_916', patterns: [/\b(shorts?|reels?|tiktok|vertical|9[:x]16)\b/i] },
+  { handle: 'motion_editorial', patterns: [/\b(motion|tipografia|kinetic|editorial|lettering)\b/i] },
+  { handle: 'edicao_invisivel', patterns: [/\b(invisivel|pouca edicao|natural|discret[oa]|minim[oa])\b/i] },
+  { handle: 'highlight_cirurgico', patterns: [/\b(highlight|cirurgico|melhores momentos)\b/i] },
+  { handle: 'vlog_cinema', patterns: [/\b(vlog|cinema|cinematic[oa]?|filme)\b/i] },
+  { handle: 'corte_limpo_youtube', patterns: [/\b(youtube|longo|limpo|16[:x]9)\b/i] },
+  { handle: 'roblox_story_viral', patterns: [/\b(roblox|gameplay|jogo)\b/i] },
+  { handle: 'storytelling_dark', patterns: [/\b(storytelling|dark|misterio|suspense|narracao)\b/i] },
+  { handle: 'explicador_2d', patterns: [/\b(explicador|2d|animacao|animad[oa])\b/i] },
+  { handle: 'broll_pesquisa_auto', patterns: [/\b(b-?roll|banco de imagem|pesquis[ae]|imagem de apoio|overlay)\b/i] },
+  { handle: 'revisao_critico_qa', patterns: [/\b(critico|nota|avaliar|revis[ao]|qualidade|qa)\b/i] },
+  { handle: 'composicao_html_hf', patterns: [/\b(hyperframes|html|css|composicao|after effects|quadrado|angulo)\b/i] },
+  { handle: 'explicador_hyperframes', patterns: [/\b(hyperframes|por codigo|motion design|after effects|camadas)\b/i] },
+];
+
+function tokenizeNormalized(text: string): string[] {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 3 && !SKILL_STOPWORDS.has(tok));
+}
+
+function autoMatchSkillForPrompt(prompt: string, skills: SkillRow[]): SkillRow | null {
+  if (skills.length === 0 || prompt.trim().length < 6) return null;
+  const normalizedPrompt = prompt
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const promptTokens = new Set(tokenizeNormalized(prompt));
+  if (promptTokens.size === 0) return null;
+
+  let best: SkillRow | null = null;
+  let bestScore = 0;
+
+  for (const skill of skills) {
+    let score = 0;
+    const handleLower = skill.handle.toLowerCase();
+
+    for (const alias of SKILL_INTENT_ALIASES) {
+      if (alias.handle === handleLower && alias.patterns.some((re) => re.test(normalizedPrompt))) {
+        score += 3;
+      }
+    }
+
+    const titleTokens = new Set([
+      ...tokenizeNormalized(skill.handle.replace(/_/g, ' ')),
+      ...tokenizeNormalized(skill.name),
+    ]);
+    for (const tok of titleTokens) {
+      if (promptTokens.has(tok)) score += 2;
+    }
+
+    const meta = safeJson<Record<string, unknown>>(skill.metadata_json, {});
+    const bodyText = `${typeof meta.description === 'string' ? meta.description : ''} ${typeof meta.prompt === 'string' ? meta.prompt : ''}`;
+    const bodyTokens = new Set(tokenizeNormalized(bodyText));
+    for (const tok of bodyTokens) {
+      if (promptTokens.has(tok)) score += 1;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = skill;
+    }
+  }
+
+  return bestScore >= 3 ? best : null;
+}
+
 const VALID_OVERLAY_TYPES = new Set([
   'hook_banner',
   'lower_third',
@@ -752,6 +835,46 @@ export class AgentOrchestrator {
                 ? preset.overlays
                 : mergedSkillPreset.overlays,
           };
+        }
+      }
+
+      // Auto-select the best matching skill for the active engine when user did not type @skill
+      if (referencedSkills.length === 0) {
+        const engineSkills = this.db
+          .prepare(
+            `SELECT id, name, handle, category, metadata_json FROM library_items
+             WHERE engine = ?
+               AND category IN ('cut_skills', 'creation_skills', 'styles')`
+          )
+          .all(conversation.engine) as SkillRow[];
+        const autoSkill = autoMatchSkillForPrompt(input.content, engineSkills);
+        if (autoSkill) {
+          const meta = safeJson<Record<string, unknown>>(autoSkill.metadata_json, {});
+          const preset = normalizeSkillPreset(meta.preset);
+          referencedSkills.push({
+            handle: autoSkill.handle,
+            name: autoSkill.name,
+            prompt: typeof meta.prompt === 'string' ? meta.prompt : '',
+            editLevel: typeof meta.editLevel === 'string' ? meta.editLevel : undefined,
+            preset,
+          });
+          if (preset) {
+            hasSkillPreset = true;
+            mergedSkillPreset = {
+              ...mergedSkillPreset,
+              ...preset,
+              overlays:
+                preset.overlays && preset.overlays.length > 0
+                  ? preset.overlays
+                  : mergedSkillPreset.overlays,
+            };
+          }
+          pushTask({
+            id: `t-auto-skill-${autoSkill.handle}`,
+            label: 'auto_skill',
+            status: 'completed',
+            detail: `@${autoSkill.handle} (automática)`,
+          });
         }
       }
 

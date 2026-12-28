@@ -420,6 +420,26 @@ export interface UserProfileSetting {
   pace: string;
 }
 
+export type ContentPluginCategory =
+  | 'video_gen'
+  | 'image_gen'
+  | 'ai_agent'
+  | 'composition'
+  | 'stock_media'
+  | 'media_suite';
+
+export interface ContentPluginSetting {
+  id: string;
+  name: string;
+  vendor: string;
+  category: ContentPluginCategory;
+  description: string;
+  enabled: boolean;
+  apiKey?: string;
+  endpoint?: string;
+  configured?: boolean;
+}
+
 export interface RigSettings {
   theme: ThemeId;
   accent: AccentId;
@@ -439,6 +459,7 @@ export interface RigSettings {
     ollama: ByoaProviderSetting;
   };
   subagents: SubagentSetting[];
+  content_plugins?: ContentPluginSetting[];
   telegram: TelegramSetting;
   connectors: ConnectorsSetting;
 }
@@ -462,6 +483,7 @@ export interface SettingsPatch {
     ollama?: Partial<ByoaProviderSetting>;
   };
   subagents?: SubagentSetting[];
+  content_plugins?: ContentPluginSetting[];
   telegram?: Partial<TelegramSetting>;
   connectors?: {
     googleDrive?: Partial<ConnectorsSetting['googleDrive']>;

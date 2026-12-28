@@ -248,7 +248,7 @@ describe('Phase 5: Motion Graphics, Jump Cuts, Memory, Skills, MCP & Timelines',
     assert.equal(seedRes.status, 200);
     const seedBody = (await seedRes.json()) as { ok: boolean; inserted: number };
     assert.equal(seedBody.ok, true);
-    assert.equal(seedBody.inserted, 16);
+    assert.equal(seedBody.inserted, 20);
 
     // Idempotent re-seed
     const reseed = (await (

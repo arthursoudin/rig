@@ -32,6 +32,7 @@ import {
   writeSrtFile,
 } from './ffmpeg.js';
 import { renderCommercialOverlayPng } from './commercialOverlay.js';
+import { critiqueRenderedVideo } from './critic.js';
 import { render3dUiShowcase, type Motion3dPreset } from './motion3d.js';
 import { writeMotionGraphicsAss } from './motionGraphics.js';
 
@@ -617,7 +618,48 @@ export class RenderQueueWorker {
       let commercialOverlayEndSec = Math.min(3.5, expectedDuration);
       let assOverlays = overlays;
 
+      // Allow reusing a generated/uploaded raster image (PNG/JPG/WebP) directly as overlay
+      // without placing it in tmpOverlayPngPath (which is deleted in finally).
+      let overlayAssetFullPath: string | null = null;
+      if (typeof params.overlayImagePath === 'string' || typeof params.overlayAssetId === 'string') {
+        let candidateOverlayPath: string | null = null;
+        if (typeof params.overlayImagePath === 'string' && params.overlayImagePath.trim()) {
+          candidateOverlayPath = resolveSafeStoragePath(
+            this.storageDir,
+            params.overlayImagePath.trim()
+          );
+        } else if (typeof params.overlayAssetId === 'string' && params.overlayAssetId.trim()) {
+          const assetRow = this.db
+            .prepare(`SELECT file_path FROM library_items WHERE id = ? AND engine = ?`)
+            .get(params.overlayAssetId.trim(), job.engine) as
+            | { file_path: string | null }
+            | undefined;
+          if (assetRow?.file_path) {
+            candidateOverlayPath = resolveSafeStoragePath(this.storageDir, assetRow.file_path);
+          }
+        }
+        if (
+          candidateOverlayPath &&
+          fs.existsSync(candidateOverlayPath) &&
+          /\.(png|jpe?g|webp)$/i.test(candidateOverlayPath)
+        ) {
+          overlayAssetFullPath = candidateOverlayPath;
+          commercialOverlayStartSec =
+            typeof params.overlayImageStartSec === 'number' &&
+            Number.isFinite(params.overlayImageStartSec)
+              ? Math.max(0, params.overlayImageStartSec)
+              : 0.1;
+          commercialOverlayEndSec =
+            typeof params.overlayImageEndSec === 'number' &&
+            Number.isFinite(params.overlayImageEndSec) &&
+            params.overlayImageEndSec > commercialOverlayStartSec
+              ? Math.min(expectedDuration, params.overlayImageEndSec)
+              : Math.min(3.5, expectedDuration);
+        }
+      }
+
       if (
+        !overlayAssetFullPath &&
         overlays.length > 0 &&
         motionTheme !== 'none' &&
         params.overlayEngine !== 'ass' &&
@@ -775,7 +817,7 @@ export class RenderQueueWorker {
             keepOriginalAspect,
             subtitlePath: tmpSrtPath,
             motionAssPath: tmpAssPath,
-            commercialOverlayPath: tmpOverlayPngPath,
+            commercialOverlayPath: overlayAssetFullPath ?? tmpOverlayPngPath,
             commercialOverlayStartSec,
             commercialOverlayEndSec,
             keepRanges: rawKeepRanges && rawKeepRanges.length > 0 ? rawKeepRanges : undefined,
@@ -831,6 +873,23 @@ export class RenderQueueWorker {
       const thumbOk = await generateThumbnail(fullOutputPath, thumbFullPath);
       const thumbnailUrl = thumbOk ? `/storage/${thumbRelPath}` : undefined;
 
+      // Crítico híbrido automático (0 tokens) — nota >= 7 por critério e >= 8 geral
+      const criticReport = await critiqueRenderedVideo({
+        outputPath: fullOutputPath,
+        originalPath: inputFullPath,
+        targetAspect: keepOriginalAspect ? undefined : aspectRatio,
+      }).catch(() => null);
+
+      const pacingFailed = Boolean(
+        criticReport?.criteria.some((c) => c.id === 'pacing' && !c.passed)
+      );
+      const shouldRetryOnce =
+        !is3dShowcase &&
+        pacingFailed &&
+        params.removeSilences !== true &&
+        params.criticRetried !== true &&
+        Boolean(inputFullPath);
+
       const finishedAt = new Date().toISOString();
       const nextParams: Record<string, unknown> = {
         ...params,
@@ -847,7 +906,27 @@ export class RenderQueueWorker {
         ...(originalUrl ? { originalUrl } : {}),
         ...(thumbnailUrl ? { thumbnailUrl } : {}),
         ...(renderResult.warning ? { warning: renderResult.warning } : {}),
+        ...(criticReport ? { criticReport } : {}),
       };
+
+      if (shouldRetryOnce) {
+        const retryParams = {
+          ...nextParams,
+          removeSilences: true,
+          criticRetried: true,
+        };
+        this.db
+          .prepare(
+            `UPDATE render_queue
+             SET status = 'queued', progress = 0, params_json = ?, error_message = NULL, updated_at = ?
+             WHERE id = ?`
+          )
+          .run(JSON.stringify(retryParams), finishedAt, job.id);
+        this.emitJobUpdate(job.id);
+        emitLive('preparando', 'Crítico pediu ajuste de ritmo — re-renderizando (1/1)...', 5);
+        this.wake();
+        return;
+      }
 
       this.db
         .prepare(

@@ -168,13 +168,10 @@ export function createTimelinesRouter(deps: RouteDeps): Router {
       });
 
     if (clips.length === 0) {
-      clips.push({
-        title: row.title,
-        sourcePath: path.join(deps.storageDir, 'uploads', 'placeholder.mp4'),
-        startSec: 0,
-        endSec: 5,
-        durationSec: 5,
+      res.status(400).json({
+        error: 'Esta timeline não possui clipes para exportar.',
       });
+      return;
     }
 
     const safeName =

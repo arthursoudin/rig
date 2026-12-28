@@ -68,6 +68,28 @@ const patchSettingsSchema = z.object({
     })
     .optional(),
   subagents: z.array(subagentSchema).optional(),
+  content_plugins: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(60),
+        name: z.string().trim().min(1).max(100),
+        vendor: z.string().trim().min(1).max(80),
+        category: z.enum([
+          'video_gen',
+          'image_gen',
+          'ai_agent',
+          'composition',
+          'stock_media',
+          'media_suite',
+        ]),
+        description: z.string().trim().max(260),
+        enabled: z.boolean(),
+        apiKey: z.string().max(500).optional(),
+        endpoint: z.string().trim().max(400).optional(),
+      })
+    )
+    .max(30)
+    .optional(),
   telegram: z
     .object({
       enabled: z.boolean().optional(),
@@ -193,6 +215,18 @@ export function createSettingsRouter(deps: RouteDeps): Router {
           },
         },
         subagents: parsed.subagents ?? current.subagents,
+        content_plugins: parsed.content_plugins
+          ? parsed.content_plugins.map((incoming) => {
+              const existing = (current.content_plugins ?? []).find(
+                (p) => p.id === incoming.id
+              );
+              return {
+                ...existing,
+                ...incoming,
+                apiKey: mergeSecret(existing?.apiKey ?? '', incoming.apiKey),
+              };
+            })
+          : current.content_plugins,
         telegram: {
           ...current.telegram,
           ...parsed.telegram,

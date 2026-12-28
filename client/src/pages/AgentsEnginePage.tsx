@@ -813,6 +813,110 @@ export function AgentsEnginePage({
             </div>
           </div>
         </section>
+
+        {/* Plugins — somente criação de conteúdo */}
+        <section className="rounded-[6px] border border-subtle bg-panel p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-main">
+                Plugins de Criação de Conteúdo
+              </h2>
+              <p className="text-xs text-sec mt-0.5">
+                Apenas extensões voltadas para geração de vídeo/imagem, composição e agentes criativos (Higgsfield, Família Google, Gemini, Claude, HyperFrames).
+              </p>
+            </div>
+            <span className="font-mono-tech text-[10px] px-2 py-1 rounded-[4px] border border-subtle bg-elevated text-sec self-start sm:self-auto">
+              {(settings.content_plugins ?? []).filter((p) => p.enabled).length}/
+              {(settings.content_plugins ?? []).length} ativos
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {(settings.content_plugins ?? []).map((plugin) => {
+              const catLabels: Record<string, string> = {
+                video_gen: 'Vídeo IA',
+                image_gen: 'Imagem IA',
+                ai_agent: 'Agente IA',
+                composition: 'Composição',
+                stock_media: 'Banco Mídia',
+                media_suite: 'Suite Mídia',
+              };
+              return (
+                <div
+                  key={plugin.id}
+                  className={`rounded-[5px] border p-3 space-y-2 transition-colors ${
+                    plugin.enabled
+                      ? 'border-accent/60 bg-accent-soft/40'
+                      : 'border-subtle bg-elevated'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-main truncate">
+                        {plugin.name}
+                      </div>
+                      <div className="font-mono-tech text-[10px] text-mut mt-0.5">
+                        {plugin.vendor} • {catLabels[plugin.category] ?? plugin.category}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextList = (settings.content_plugins ?? []).map((item) =>
+                          item.id === plugin.id
+                            ? { ...item, enabled: !item.enabled }
+                            : item
+                        );
+                        void onPatchSettings({ content_plugins: nextList })
+                          .then(() =>
+                            onToast(
+                              `${plugin.name} ${!plugin.enabled ? 'ativado' : 'desativado'}.`,
+                              'success'
+                            )
+                          )
+                          .catch((err) =>
+                            onToast(
+                              err instanceof Error
+                                ? err.message
+                                : 'Erro ao atualizar plugin.',
+                              'error'
+                            )
+                          );
+                      }}
+                      className={`font-mono-tech text-[10px] px-2 py-0.5 rounded-[4px] border cursor-pointer shrink-0 ${
+                        plugin.enabled
+                          ? 'border-accent bg-accent text-white'
+                          : 'border-subtle bg-panel text-sec hover:border-strong'
+                      }`}
+                    >
+                      {plugin.enabled ? 'ATIVO' : 'OFF'}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-sec leading-snug">
+                    {plugin.description}
+                  </p>
+                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-subtle/60">
+                    <span
+                      className="font-mono-tech text-[10px]"
+                      style={{
+                        color: plugin.configured
+                          ? 'var(--status-ok)'
+                          : 'var(--text-muted)',
+                      }}
+                    >
+                      {plugin.configured ? '● pronto' : '○ opcional'}
+                    </span>
+                    {plugin.endpoint && (
+                      <span className="font-mono-tech text-[10px] text-mut truncate max-w-[160px]">
+                        {plugin.endpoint.replace(/^https?:\/\//, '')}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       </div>
     </div>
   );

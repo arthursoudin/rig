@@ -29,6 +29,7 @@ export interface GenerateDesignAssetResult {
   item: LibraryItem;
   fileUrl: string;
   source: 'gemini' | 'local-svg';
+  warning?: string;
 }
 
 function escapeXml(raw: string): string {
@@ -195,11 +196,16 @@ async function tryGeminiImage(
   prompt: string,
   kind: FlowAssetKind,
   aspect: string
-): Promise<{ buffer: Buffer; mimeType: string; ext: string } | null> {
+): Promise<
+  | { ok: true; buffer: Buffer; mimeType: string; ext: string }
+  | { ok: false; error: string }
+> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
+  const model =
+    process.env.RIG_GEMINI_IMAGE_MODEL?.trim() || 'gemini-2.0-flash-exp-image-generation';
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp-image-generation:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -217,7 +223,13 @@ async function tryGeminiImage(
         generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => '')).slice(0, 180);
+      return {
+        ok: false,
+        error: `Gemini (${model}) retornou HTTP ${res.status}${detail ? `: ${detail}` : ''}`,
+      };
+    }
     const data = (await res.json()) as {
       candidates?: Array<{
         content?: {
@@ -227,16 +239,20 @@ async function tryGeminiImage(
     };
     const inline = data.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)
       ?.inlineData;
-    if (!inline?.data) return null;
+    if (!inline?.data) {
+      return { ok: false, error: `Gemini (${model}) não retornou dados de imagem.` };
+    }
     const mimeType = inline.mimeType || 'image/png';
     const ext = mimeType.includes('jpeg') || mimeType.includes('jpg') ? '.jpg' : '.png';
     return {
+      ok: true,
       buffer: Buffer.from(inline.data, 'base64'),
       mimeType,
       ext,
     };
-  } catch {
-    return null;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: `Falha ao chamar Gemini (${model}): ${msg}` };
   } finally {
     clearTimeout(timeout);
   }
@@ -262,6 +278,7 @@ export async function generateDesignAsset(
   let ext = '.svg';
   let mimeType = 'image/svg+xml';
   let outputBuffer: Buffer | null = null;
+  let warning: string | undefined;
 
   const geminiCfg = settings.byoa_providers.gemini;
   if (
@@ -270,11 +287,14 @@ export async function generateDesignAsset(
     geminiCfg.apiKey?.trim()
   ) {
     const img = await tryGeminiImage(geminiCfg.apiKey.trim(), cleanPrompt, input.kind, aspect);
-    if (img) {
+    if (img.ok) {
       source = 'gemini';
       ext = img.ext;
       mimeType = img.mimeType;
       outputBuffer = img.buffer;
+    } else {
+      warning = `${img.error}. Usado fallback SVG editorial local.`;
+      console.warn(`[RIG Flow] ${warning}`);
     }
   }
 
@@ -310,9 +330,11 @@ export async function generateDesignAsset(
     isIngredient: true,
     flowKind: input.kind,
     flowSource: source,
+    motion3dCompatible: ext !== '.svg',
     aspect,
     prompt: cleanPrompt,
     thumbnailUrl: `/storage/${relativePath}`,
+    ...(warning ? { warning } : {}),
   };
 
   input.db
@@ -340,5 +362,6 @@ export async function generateDesignAsset(
     item,
     fileUrl: `/storage/${relativePath}`,
     source,
+    ...(warning ? { warning } : {}),
   };
 }

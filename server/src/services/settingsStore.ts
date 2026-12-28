@@ -95,6 +95,17 @@ export function readRawSettings(db: Database.Database): RigSettings {
       const missing = DEFAULT_SETTINGS.subagents.filter((def) => !existingIds.has(def.id));
       return missing.length > 0 ? [...stored, ...missing] : stored;
     })(),
+    content_plugins: (() => {
+      const defaults = DEFAULT_SETTINGS.content_plugins ?? [];
+      const stored = safeJsonParse<RigSettings['content_plugins']>(
+        map.get('content_plugins'),
+        defaults
+      );
+      if (!Array.isArray(stored)) return defaults.map((p) => ({ ...p }));
+      const existingIds = new Set(stored.map((p) => p.id));
+      const missing = defaults.filter((def) => !existingIds.has(def.id));
+      return missing.length > 0 ? [...stored, ...missing] : stored;
+    })(),
     telegram: { ...DEFAULT_SETTINGS.telegram, ...storedTelegram },
     connectors: {
       googleDrive: {
@@ -152,6 +163,19 @@ export function toPublicSettings(raw: RigSettings): RigSettings {
       opencode: maskProvider(raw.byoa_providers.opencode),
       ollama: maskProvider(raw.byoa_providers.ollama, true),
     },
+    content_plugins: (raw.content_plugins ?? []).map((p) => ({
+      ...p,
+      apiKey: p.apiKey ? maskSecret(p.apiKey) : '',
+      configured: Boolean(
+        p.apiKey?.trim() ||
+          p.endpoint?.trim() ||
+          p.id === 'hyperframes' ||
+          (p.id === 'gemini-agent' && isProviderConfigured(raw.byoa_providers.gemini)) ||
+          (p.id === 'claude-agent' && isProviderConfigured(raw.byoa_providers.anthropic)) ||
+          (p.id === 'openai-media' && isProviderConfigured(raw.byoa_providers.openai)) ||
+          (p.id === 'pexels-broll' && Boolean(raw.connectors.pexelsApiKey?.trim()))
+      ),
+    })),
     telegram: {
       ...raw.telegram,
       botToken: raw.telegram.botToken ? maskSecret(raw.telegram.botToken) : '',

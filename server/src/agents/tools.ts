@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { resolveSafeStoragePath } from '../config.js';
+import { analyzeVideoDossier } from '../media/analyzer.js';
 import { searchBroll } from '../media/broll.js';
+import { critiqueRenderedVideo } from '../media/critic.js';
 import {
   detectSilences,
   extractFrames,
@@ -15,6 +17,10 @@ import {
   generateDesignAsset,
   type FlowAssetKind,
 } from '../media/flowStudio.js';
+import {
+  renderHyperframesComposition,
+  type HyperframesTrackItem,
+} from '../media/hyperframes.js';
 import {
   analyzeVideoStyle,
   formatLearnedStyleMemory,
@@ -300,6 +306,50 @@ export const RIG_TOOL_DEFINITIONS: ReadonlyArray<RigToolDefinition> = [
         },
       },
       required: ['file_id'],
+    },
+  },
+  {
+    name: 'analyze_video_dossier',
+    description:
+      'Analisador unificado (0 tokens): retorna duração, resolução, silêncios, ritmo, estilo sugerido e foco horizontal em um único dossiê.',
+    parameters: {
+      type: 'object',
+      properties: {
+        file_id: { type: 'string', description: 'ID ou @handle do vídeo.' },
+        include_reframe: { type: 'boolean', description: 'Detectar foco horizontal? Padrão true.' },
+      },
+      required: ['file_id'],
+    },
+  },
+  {
+    name: 'critique_render',
+    description:
+      'Crítico híbrido (0 tokens): avalia um vídeo renderizado vs original e exige nota >= 7 em cada critério e >= 8 na geral.',
+    parameters: {
+      type: 'object',
+      properties: {
+        output_path: { type: 'string', description: 'Caminho relativo em storage/ do vídeo renderizado (ou último job concluído).' },
+        original_file_id: { type: 'string', description: 'ID ou @handle opcional do vídeo original.' },
+        target_aspect: { type: 'string', description: '9:16 | 16:9 | 1:1' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'build_hyperframes_composition',
+    description:
+      'Gera uma composição multi-faixa determinística em HTML/CSS 3D (compatível com HyperFrames CLI) com vídeo, imagens, shapes, textos e legendas.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Título da composição.' },
+        format: { type: 'string', description: '9:16 | 16:9 | 1:1' },
+        duration_sec: { type: 'number', description: 'Duração total em segundos.' },
+        background_hex: { type: 'string', description: 'Cor de fundo hex opcional.' },
+        accent_hex: { type: 'string', description: 'Cor de destaque hex opcional.' },
+        tracks: { type: 'array', description: 'Lista de faixas {id, kind, layer, startSec, endSec, src?, text?, background?, from?, to?}.' },
+      },
+      required: ['title', 'tracks'],
     },
   },
 ];
@@ -1438,6 +1488,7 @@ export async function executeRigTool(
         handle: `@${res.item.handle}`,
         file_url: res.fileUrl,
         source: res.source,
+        ...(res.warning ? { warning: res.warning } : {}),
       };
     }
 
@@ -1671,6 +1722,131 @@ export async function executeRigTool(
       ctx.events.emit('queue:updated', { action: 'enqueued', jobId });
       ctx.onJobEnqueued?.();
       return { ok: true, status: 'queued', jobId, cameraMove };
+    }
+
+    case 'analyze_video_dossier': {
+      const fileId = typeof args.file_id === 'string' ? args.file_id.trim() : '';
+      const item =
+        resolveLibraryItem(ctx.db, ctx.engine, fileId) ??
+        resolveLatestVideo(ctx.db, ctx.engine);
+      if (!item?.file_path) {
+        return { ok: false, error: 'Vídeo não encontrado na biblioteca para análise.' };
+      }
+      const fullPath = resolveSafeStoragePath(ctx.storageDir, item.file_path);
+      if (!fullPath || !fs.existsSync(fullPath)) {
+        return { ok: false, error: 'Arquivo de vídeo ausente no disco.' };
+      }
+      const dossier = await analyzeVideoDossier(fullPath, {
+        includeReframe: args.include_reframe !== false,
+      });
+      return {
+        ok: true,
+        handle: `@${item.handle}`,
+        ...dossier,
+      };
+    }
+
+    case 'critique_render': {
+      let relOutput = typeof args.output_path === 'string' ? args.output_path.trim() : '';
+      let fallbackInputRel: string | null = null;
+      if (!relOutput) {
+        const lastJob = ctx.db
+          .prepare(
+            `SELECT output_path, input_path FROM render_queue
+             WHERE engine = ? AND status = 'completed' AND output_path IS NOT NULL
+             ORDER BY updated_at DESC LIMIT 1`
+          )
+          .get(ctx.engine) as { output_path: string; input_path: string | null } | undefined;
+        if (!lastJob) {
+          return { ok: false, error: 'Nenhum vídeo renderizado encontrado para avaliar.' };
+        }
+        relOutput = lastJob.output_path;
+        fallbackInputRel = lastJob.input_path;
+      }
+      const outFull = resolveSafeStoragePath(ctx.storageDir, relOutput);
+      if (!outFull || !fs.existsSync(outFull)) {
+        return { ok: false, error: 'Arquivo renderizado não encontrado no disco.' };
+      }
+      let origFull: string | null = null;
+      if (typeof args.original_file_id === 'string' && args.original_file_id.trim()) {
+        const origItem = resolveLibraryItem(ctx.db, ctx.engine, args.original_file_id.trim());
+        if (origItem?.file_path) {
+          origFull = resolveSafeStoragePath(ctx.storageDir, origItem.file_path);
+        }
+      } else if (fallbackInputRel) {
+        origFull = resolveSafeStoragePath(ctx.storageDir, fallbackInputRel);
+      }
+      const rawAspect = typeof args.target_aspect === 'string' ? args.target_aspect : undefined;
+      const targetAspect =
+        rawAspect === '9:16' || rawAspect === '16:9' || rawAspect === '1:1'
+          ? rawAspect
+          : undefined;
+      const report = await critiqueRenderedVideo({
+        outputPath: outFull,
+        originalPath: origFull && fs.existsSync(origFull) ? origFull : null,
+        targetAspect,
+      });
+      return {
+        ok: true,
+        ...report,
+      };
+    }
+
+    case 'build_hyperframes_composition': {
+      const title =
+        typeof args.title === 'string' && args.title.trim()
+          ? args.title.trim().slice(0, 120)
+          : 'Composição HyperFrames';
+      const rawTracks = Array.isArray(args.tracks)
+        ? (args.tracks as HyperframesTrackItem[])
+        : [];
+      if (rawTracks.length === 0) {
+        return { ok: false, error: 'Informe ao menos uma faixa em "tracks".' };
+      }
+      const rawFormat = String(args.format ?? '9:16');
+      const dims =
+        rawFormat === '16:9'
+          ? { width: 1280, height: 720 }
+          : rawFormat === '1:1'
+            ? { width: 1080, height: 1080 }
+            : { width: 720, height: 1280 };
+      const maxTrackEnd = rawTracks.reduce(
+        (acc, t) => Math.max(acc, Number.isFinite(Number(t?.endSec)) ? Number(t.endSec) : 0),
+        0
+      );
+      const durationSec = Math.max(
+        1,
+        Math.min(
+          120,
+          Number.isFinite(Number(args.duration_sec)) && Number(args.duration_sec) > 0
+            ? Number(args.duration_sec)
+            : maxTrackEnd || 5
+        )
+      );
+      const id = crypto.randomUUID().slice(0, 8);
+      const relHtml = path.posix.join('assets', `hf-${id}.html`);
+      const fullHtml = path.join(ctx.storageDir, relHtml);
+      const rendered = await renderHyperframesComposition({
+        composition: {
+          title,
+          width: dims.width,
+          height: dims.height,
+          durationSec,
+          backgroundHex:
+            typeof args.background_hex === 'string' ? args.background_hex : '#0D0E10',
+          accentHex: typeof args.accent_hex === 'string' ? args.accent_hex : '#2563EB',
+          tracks: rawTracks,
+        },
+        htmlOutputPath: fullHtml,
+      });
+      return {
+        ok: true,
+        html_url: `/storage/${relHtml}`,
+        backend: rendered.backend,
+        duration_sec: rendered.durationSec,
+        track_count: rendered.trackCount,
+        ...(rendered.warning ? { warning: rendered.warning } : {}),
+      };
     }
 
     default:

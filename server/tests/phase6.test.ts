@@ -384,8 +384,8 @@ describe('Phase 6 — Anti-Slop Craft, FFmpeg Speed & Token Economy', () => {
     assert.equal(fastItem.keepOriginalAspect, true);
   });
 
-  it('audits 16 starter skills with zero clickbait clichés', () => {
-    assert.equal(STARTER_SKILLS.length, 16);
+  it('audits 20 starter skills with zero clickbait clichés', () => {
+    assert.equal(STARTER_SKILLS.length, 20);
     const editorHandles = STARTER_SKILLS.filter((s) => s.engine === 'editor').map(
       (s) => s.handle
     );

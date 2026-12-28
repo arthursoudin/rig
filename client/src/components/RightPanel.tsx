@@ -1280,6 +1280,30 @@ export function RightPanel({
                       </button>
                     )}
 
+                    {job.status === 'completed' &&
+                      Boolean(job.params.criticReport) &&
+                      typeof (job.params.criticReport as { overallScore?: unknown }).overallScore === 'number' && (() => {
+                        const report = job.params.criticReport as {
+                          overallScore: number;
+                          passed: boolean;
+                        };
+                        return (
+                          <div className="flex items-center justify-between text-[10px] font-mono-tech px-1.5 py-0.5 rounded-[3px] border border-subtle bg-panel">
+                            <span className="text-mut">CRÍTICO</span>
+                            <span
+                              style={{
+                                color: report.passed
+                                  ? 'var(--status-ok)'
+                                  : 'var(--status-warn)',
+                              }}
+                            >
+                              {report.overallScore.toFixed(1)}/10{' '}
+                              {report.passed ? 'APROVADO' : 'AJUSTAR'}
+                            </span>
+                          </div>
+                        );
+                      })()}
+
                     {job.status === 'completed' && job.output_url && (
                       <button
                         type="button"
