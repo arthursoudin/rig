@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
   Copy,
   Download,
   FolderOpen,
+  Pause,
+  Play,
   Scissors,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
-import { RigBotAvatar } from './RigBotAvatar';
+import { RigStudioLogo } from './RigStudioLogo';
 import type {
   LiveRenderPayload,
   LiveRenderStage,
@@ -106,6 +110,12 @@ export function LiveEditMonitor({
   const [manualFrameIdx, setManualFrameIdx] = useState<number | null>(null);
   const [compareOriginal, setCompareOriginal] = useState(false);
   const [copiedFlow, setCopiedFlow] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [videoRatio, setVideoRatio] = useState<'portrait' | 'landscape' | 'square'>('landscape');
 
   const isRenderingLive =
     Boolean(liveRender) &&
@@ -122,6 +132,9 @@ export function LiveEditMonitor({
 
   useEffect(() => {
     setCompareOriginal(false);
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
   }, [previewMedia?.url]);
 
   const activeMediaSrc =
@@ -188,7 +201,7 @@ export function LiveEditMonitor({
             />
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center gap-2.5 bg-gradient-to-b from-[#162033] via-[#101726] to-[#0B0F17] text-white/70 px-3 text-center">
-              <RigBotAvatar size={36} mood="working" />
+              <RigStudioLogo size={32} />
               <span className="font-mono-tech text-[10px]">{liveRender.stageLabel}</span>
             </div>
           )}
@@ -346,14 +359,14 @@ export function LiveEditMonitor({
             )
           ) : (
             <div className="py-10 flex flex-col items-center justify-center gap-2 bg-[#0D0E10]">
-              <RigBotAvatar size={36} mood="working" />
+              <RigStudioLogo size={32} />
             </div>
           )}
 
           <div className="absolute inset-x-2 top-2 flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-black/80 border border-accent/60 font-mono-tech text-[9px] text-white">
-              <RigBotAvatar size={15} mood="working" />
-              <span>AGENTE TRABALHANDO</span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-black/80 border border-accent/60 font-mono-tech text-[9px] text-white">
+              <span className="w-1.5 h-1.5 rounded-full bg-accent pulse-dot" />
+              <span>PROCESSANDO</span>
             </span>
           </div>
 
@@ -367,11 +380,49 @@ export function LiveEditMonitor({
     );
   }
 
-  // 3. STANDARD PLAYER (with Editado/Original compare, Baixar MP4, Save Last Frame & Copy Flow Prompt)
+  // 3. STANDARD PLAYER (custom minimalist controls + adaptive aspect ratio)
   if (activeMediaSrc && previewMedia) {
+    const togglePlay = () => {
+      const el = videoRef.current;
+      if (!el) return;
+      if (el.paused) {
+        void el.play().catch(() => undefined);
+      } else {
+        el.pause();
+      }
+    };
+
+    const toggleMute = () => {
+      const el = videoRef.current;
+      if (!el) return;
+      el.muted = !el.muted;
+      setIsMuted(el.muted);
+    };
+
+    const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+      const el = videoRef.current;
+      if (!el) return;
+      const next = Number(e.target.value);
+      el.currentTime = next;
+      setCurrentTime(next);
+    };
+
+    const frameAspect =
+      videoRatio === 'portrait'
+        ? 'aspect-[9/16] max-h-[340px] mx-auto'
+        : videoRatio === 'square'
+          ? 'aspect-square max-h-[280px] mx-auto'
+          : 'aspect-video w-full';
+
+    const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+
     return (
       <div className="space-y-3">
-        <div className="relative rounded-2xl overflow-hidden border border-subtle bg-[#0B0F17] studio-card">
+        <div
+          className={`relative rounded-2xl overflow-hidden border border-subtle bg-[#0B0F17] studio-card ${
+            isImagePreview ? 'w-full' : frameAspect
+          }`}
+        >
           {isImagePreview ? (
             <img
               src={activeMediaSrc}
@@ -379,13 +430,86 @@ export function LiveEditMonitor({
               className="w-full max-h-64 object-contain bg-[#0B0F17]"
             />
           ) : (
-            <video
-              key={activeMediaSrc}
-              src={activeMediaSrc}
-              controls
-              playsInline
-              className="w-full max-h-64 bg-[#0B0F17] block"
-            />
+            <>
+              <video
+                ref={videoRef}
+                key={activeMediaSrc}
+                src={activeMediaSrc}
+                playsInline
+                onClick={togglePlay}
+                onPlay={() => setIsPlaying(true)}
+                onPause={() => setIsPlaying(false)}
+                onEnded={() => setIsPlaying(false)}
+                onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                onLoadedMetadata={(e) => {
+                  const v = e.currentTarget;
+                  setDuration(v.duration || 0);
+                  if (v.videoWidth && v.videoHeight) {
+                    const r = v.videoWidth / v.videoHeight;
+                    setVideoRatio(r < 0.85 ? 'portrait' : r > 1.15 ? 'landscape' : 'square');
+                  }
+                }}
+                className="w-full h-full object-contain bg-[#0B0F17] block cursor-pointer"
+              />
+
+              {/* Center subtle play overlay when paused */}
+              {!isPlaying && (
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  aria-label="Reproduzir vídeo"
+                  className="absolute inset-0 flex items-center justify-center bg-black/20 hover:bg-black/30 transition-colors border-0 cursor-pointer"
+                >
+                  <span className="w-11 h-11 rounded-full bg-white/95 text-[#0B0F17] flex items-center justify-center shadow-lg">
+                    <Play size={18} className="ml-0.5" fill="currentColor" />
+                  </span>
+                </button>
+              )}
+
+              {/* Minimalist Control Bar */}
+              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 pt-5 pb-2.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  aria-label={isPlaying ? 'Pausar' : 'Reproduzir'}
+                  className="text-white/95 hover:text-white p-1 rounded-md bg-transparent border-0 cursor-pointer shrink-0"
+                >
+                  {isPlaying ? <Pause size={14} /> : <Play size={14} fill="currentColor" />}
+                </button>
+
+                <div className="relative flex-1 flex items-center h-4">
+                  <div className="w-full h-1 rounded-full bg-white/25 overflow-hidden pointer-events-none">
+                    <div
+                      className="h-full bg-white rounded-full"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={duration || 1}
+                    step={0.05}
+                    value={Math.min(currentTime, duration || 1)}
+                    onChange={handleSeek}
+                    aria-label="Posição do vídeo"
+                    className="absolute inset-0 w-full opacity-0 cursor-pointer"
+                  />
+                </div>
+
+                <span className="font-mono-tech text-[10px] text-white/90 tabular-nums shrink-0">
+                  {fmtSec(currentTime)}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  aria-label={isMuted ? 'Ativar som' : 'Silenciar'}
+                  className="text-white/85 hover:text-white p-1 rounded-md bg-transparent border-0 cursor-pointer shrink-0"
+                >
+                  {isMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                </button>
+              </div>
+            </>
           )}
         </div>
 

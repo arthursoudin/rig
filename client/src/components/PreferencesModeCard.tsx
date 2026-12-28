@@ -85,7 +85,7 @@ export function PreferencesModeCard({
   const [captionType, setCaptionType] = useState<string>(CAPTION_OPTIONS[1].value);
   const [captionSize, setCaptionSize] = useState<CaptionSize>('md');
   const [effectsType, setEffectsType] = useState<string>(EFFECT_OPTIONS[0].value);
-  const [format, setFormat] = useState<string>(activeEngine === 'editor' ? '9:16' : '9:16');
+  const [format, setFormat] = useState<string>('9:16');
   const [loudnorm, setLoudnorm] = useState(true);
   const [skillName, setSkillName] = useState('');
   const [savingPrefs, setSavingPrefs] = useState(false);
@@ -183,7 +183,7 @@ export function PreferencesModeCard({
   }
 
   const chipClass = (active: boolean) =>
-    `px-2 py-1 rounded-[4px] border font-mono-tech text-[10px] cursor-pointer transition-colors ${
+    `px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
       active
         ? 'border-accent bg-accent-soft text-accent'
         : 'border-subtle bg-base text-sec hover:text-main hover:border-strong'
@@ -191,18 +191,18 @@ export function PreferencesModeCard({
 
   return (
     <div className={compact ? 'space-y-2' : 'grid grid-cols-1 md:grid-cols-2 gap-3'}>
-      {/* CARD 1: MODO PREFERÊNCIAS */}
-      <div className="rounded-[5px] border border-subtle bg-panel p-3 space-y-2.5">
+      {/* CARD 1: PREFERÊNCIAS */}
+      <div className="rounded-xl border border-subtle bg-panel p-3.5 space-y-2.5">
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-1.5">
               <SlidersHorizontal size={12} className="text-accent" />
-              <span className="font-mono-tech text-[10px] uppercase tracking-wide font-semibold text-main">
-                Modo Preferências
+              <span className="text-xs font-semibold text-main">
+                Meu estilo padrão
               </span>
             </div>
             <p className="text-[11px] text-sec mt-0.5">
-              Defina seu jeito em 1 clique — sem várias rodadas de perguntas.
+              Escolha em 1 clique como o RIG deve editar seus vídeos.
             </p>
           </div>
           <button
@@ -291,7 +291,7 @@ export function PreferencesModeCard({
               onClick={() => setLoudnorm((prev) => !prev)}
               className={chipClass(loudnorm)}
             >
-              {loudnorm ? '✓ ' : '+ '}-14 LUFS
+              {loudnorm ? '✓ ' : '+ '}Som nivelado
             </button>
           </div>
         </div>
@@ -326,18 +326,18 @@ export function PreferencesModeCard({
         </div>
       </div>
 
-      {/* CARD 2: APRENDER COM VÍDEO (SUB-AGENTES) */}
+      {/* CARD 2: APRENDER COM VÍDEO */}
       {!compact && (
-        <div className="rounded-[5px] border border-subtle bg-panel p-3 space-y-2.5">
+        <div className="rounded-xl border border-subtle bg-panel p-3.5 space-y-2.5">
           <div>
             <div className="flex items-center gap-1.5">
               <Layers size={12} className="text-accent" />
-              <span className="font-mono-tech text-[10px] uppercase tracking-wide font-semibold text-main">
-                Aprender com Vídeo (Sub-Agentes)
+              <span className="text-xs font-semibold text-main">
+                Copiar estilo de um vídeo
               </span>
             </div>
             <p className="text-[11px] text-sec mt-0.5">
-              Aprendizes de cortes, efeitos e áudio extraem hábitos leves (0 tokens). A skill só nasce quando você chamar.
+              O RIG analisa cortes, visual e áudio de uma referência local (grátis, 0 tokens).
             </p>
           </div>
 

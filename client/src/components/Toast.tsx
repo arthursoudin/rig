@@ -16,7 +16,7 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
 
   return (
     <div
-      className="fixed bottom-4 right-4 z-[80] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-3 sm:px-0"
+      className="fixed top-16 right-4 z-[80] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-3 sm:px-0"
       aria-live="polite"
     >
       {toasts.map((toast) => {
@@ -31,7 +31,7 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
           <div
             key={toast.id}
             role={toast.kind === 'error' ? 'alert' : 'status'}
-            className="toast-enter pointer-events-auto rounded-[5px] border border-strong bg-panel flex items-center justify-between gap-3 px-3 py-2.5 text-xs"
+            className="toast-enter pointer-events-auto rounded-xl border border-subtle bg-panel flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
             style={{
               boxShadow: 'var(--shadow-popover)',
               borderLeftWidth: 3,

@@ -74,6 +74,15 @@ export function TranscriptCutModal({
     void loadOrGenerate(false);
   }, [open, videoItem?.id]);
 
+  useEffect(() => {
+    if (!open) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   const stats = useMemo(() => {
     if (!transcript) {
       return { totalSec: 0, keptSec: 0, suggestedCount: 0, cutCount: 0 };
@@ -193,7 +202,7 @@ export function TranscriptCutModal({
       }}
     >
       <div
-        className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-[6px] border border-strong bg-panel overflow-hidden"
+        className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl border border-subtle bg-panel overflow-hidden"
         style={{ boxShadow: 'var(--shadow-popover)' }}
       >
         {/* Header */}

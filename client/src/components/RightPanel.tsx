@@ -89,6 +89,7 @@ interface RightPanelProps {
   onOpenLibraryModal: () => void;
   onCloseMobile: () => void;
   onCloseDesktopRight?: () => void;
+  onRequestFormat?: (format: '9:16' | '16:9') => void;
   onToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
@@ -150,6 +151,7 @@ export function RightPanel({
   onOpenLibraryModal,
   onCloseMobile,
   onCloseDesktopRight,
+  onRequestFormat,
   onToast,
 }: RightPanelProps) {
   const [sectionTab, setSectionTab] = useState<'session' | 'memory' | 'ingredients'>('session');
@@ -923,10 +925,14 @@ export function RightPanel({
                         key={fmt}
                         type="button"
                         onClick={() => {
-                          onToast(
-                            `Formato ${fmt} selecionado. Peça no chat para re-exportar se quiser ajustar.`,
-                            'info'
-                          );
+                          if (onRequestFormat) {
+                            onRequestFormat(fmt);
+                          } else {
+                            onToast(
+                              `Formato ${fmt} selecionado. Peça no chat para re-exportar se quiser ajustar.`,
+                              'info'
+                            );
+                          }
                         }}
                         className={`font-mono-tech px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer border-0 ${
                           active

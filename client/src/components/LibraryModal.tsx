@@ -186,6 +186,9 @@ export function LibraryModal({
   }
 
   async function handleDelete(item: LibraryItem) {
+    if (!window.confirm(`Remover "${item.name}" da biblioteca? Essa ação não pode ser desfeita.`)) {
+      return;
+    }
     try {
       await rigApi.deleteLibraryItem(item.id);
       const remaining = await refreshCurrent();
@@ -210,17 +213,17 @@ export function LibraryModal({
       }}
     >
       <div
-        className="w-full max-w-5xl max-h-[88vh] flex flex-col rounded-[6px] border border-strong bg-panel overflow-hidden"
+        className="w-full max-w-5xl max-h-[88vh] flex flex-col rounded-2xl border border-subtle bg-panel overflow-hidden"
         style={{ boxShadow: 'var(--shadow-popover)' }}
       >
         {/* Header */}
-        <div className="px-4 py-3 border-b border-subtle flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-3.5 border-b border-subtle flex items-center justify-between gap-3 shrink-0">
           <div>
-            <h2 className="font-mono-tech text-xs sm:text-sm font-semibold uppercase tracking-wide text-main">
-              BIBLIOTECA // {engineMeta.label.toUpperCase()}
+            <h2 className="text-sm sm:text-base font-semibold text-main">
+              Biblioteca — {engineMeta.label}
             </h2>
             <p className="text-[11px] text-sec mt-0.5">
-              {total} {total === 1 ? 'item encontrado' : 'itens encontrados'} neste motor
+              {total} {total === 1 ? 'item encontrado' : 'itens encontrados'}
             </p>
           </div>
           <button

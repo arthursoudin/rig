@@ -388,6 +388,10 @@ export function App() {
             onChangeModel={(modelId) => void handleChangeModel(modelId)}
             onChangeTokenEconomy={(mode) => void handleChangeTokenEconomy(mode)}
             onOpenSettings={() => setActivePage('agentes')}
+            aiConnected={Object.values(settings.byoa_providers).some(
+              (p) => p.enabled && Boolean(p.configured)
+            )}
+            onOpenOnboarding={() => setOnboardingOpen(true)}
             onToast={pushToast}
           />
         )}

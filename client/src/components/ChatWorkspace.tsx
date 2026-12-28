@@ -23,7 +23,6 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { RigBotAvatar } from './RigBotAvatar';
 import { RigStudioLogo } from './RigStudioLogo';
 import {
   isVideoItem,
@@ -97,6 +96,11 @@ interface ChatWorkspaceProps {
   onApprovePlan: (message: Message, items: EditPlanItem[]) => Promise<void>;
   onRevisePlan: (message: Message) => Promise<void>;
   onUploadAttachment: (file: File) => Promise<void>;
+  aiConnected?: boolean;
+  onOpenOnboarding?: () => void;
+  liveRenderProgress?: { progress: number; stageLabel: string; active: boolean } | null;
+  readyPreviewUrl?: string | null;
+  onWatchNow?: () => void;
   onToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
@@ -244,6 +248,11 @@ export function ChatWorkspace({
   onApprovePlan,
   onRevisePlan,
   onUploadAttachment,
+  aiConnected = false,
+  onOpenOnboarding,
+  liveRenderProgress = null,
+  readyPreviewUrl = null,
+  onWatchNow,
   onToast,
 }: ChatWorkspaceProps) {
   const feedEndRef = useRef<HTMLDivElement>(null);
@@ -1063,10 +1072,7 @@ export function ChatWorkspace({
                 {/* Header — Strictly generic "Você" / "Agente" (no model brand) */}
                 <div className="flex items-center gap-2 px-0.5">
                   {!isUser && message.role !== 'system' && (
-                    <RigBotAvatar
-                      size={20}
-                      mood={parsedPlan?.items?.length ? 'happy' : 'idle'}
-                    />
+                    <RigStudioLogo size={18} />
                   )}
                   <span
                     className={`font-mono-tech text-[10px] uppercase font-semibold tracking-wider ${
@@ -1232,8 +1238,8 @@ export function ChatWorkspace({
 
                   {/* Plan Approval Card */}
                   {!isUser && parsedPlan && (
-                    <div className="mt-3 rounded-[10px] border-[1.5px] border-strong bg-elevated overflow-hidden">
-                      <div className="px-3 py-2 border-b border-subtle flex items-center justify-between gap-2">
+                    <div className="mt-3 rounded-xl border border-subtle bg-elevated/60 overflow-hidden">
+                      <div className="px-3.5 py-2 border-b border-subtle/80 flex items-center justify-between gap-2">
                         <span
                           className={
                             isSimple
@@ -1245,7 +1251,7 @@ export function ChatWorkspace({
                         </span>
                         {planBadge && (
                           <span
-                            className="font-mono-tech text-[10px] px-2 py-0.5 rounded-full border border-subtle bg-panel"
+                            className="font-mono-tech text-[10px] px-2 py-0.5 rounded-full bg-panel/80"
                             style={{ color: planBadge.color }}
                           >
                             {planBadge.label}
@@ -1254,16 +1260,16 @@ export function ChatWorkspace({
                       </div>
 
                       {parsedPlan.summary && (
-                        <div className="px-3 pt-2 text-[11px] text-sec">
+                        <div className="px-3.5 pt-2.5 text-[11px] text-sec">
                           {parsedPlan.summary}
                         </div>
                       )}
 
-                      <div className="p-2.5 space-y-1.5">
+                      <div className="divide-y divide-[var(--border-subtle)]/70">
                         {parsedPlan.items.map((item, idx) => (
                           <div
                             key={`${item.title}-${idx}`}
-                            className="px-2.5 py-2 rounded-[4px] border border-subtle bg-panel flex flex-wrap items-center justify-between gap-2 text-xs"
+                            className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                           >
                             <div className="min-w-0">
                               <div className="font-medium text-main truncate">
@@ -1568,6 +1574,45 @@ export function ChatWorkspace({
                           )}
                         </div>
                       )}
+
+                      {message.plan_status === 'approved' && (
+                        <div className="px-3.5 py-2.5 border-t border-subtle/80 bg-panel/50 space-y-2">
+                          {liveRenderProgress?.active ? (
+                            <>
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="text-sec truncate">{liveRenderProgress.stageLabel}</span>
+                                <span className="font-mono-tech text-accent tabular-nums shrink-0">
+                                  {liveRenderProgress.progress}%
+                                </span>
+                              </div>
+                              <div className="w-full h-1.5 rounded-full bg-elevated overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-accent transition-all duration-200"
+                                  style={{ width: `${Math.max(4, Math.min(100, liveRenderProgress.progress))}%` }}
+                                />
+                              </div>
+                            </>
+                          ) : readyPreviewUrl ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-medium" style={{ color: 'var(--status-ok)' }}>
+                                Vídeo pronto para assistir
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => onWatchNow?.()}
+                                className="btn-accent !py-1 !px-3 text-xs"
+                              >
+                                <Film size={12} />
+                                <span>Assistir agora</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-sec">
+                              Na fila de renderização...
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1625,7 +1670,7 @@ export function ChatWorkspace({
         {sending && (
           <article className="flex flex-col gap-1.5 max-w-3xl mr-auto items-start w-full">
             <div className="flex items-center gap-2 px-0.5">
-              <RigBotAvatar size={20} mood="working" />
+              <RigStudioLogo size={18} />
               <span className="font-mono-tech text-[10px] uppercase font-semibold tracking-wider text-sec">
                 Agente
               </span>
@@ -1830,22 +1875,34 @@ export function ChatWorkspace({
                 ))}
               </select>
 
-              <select
-                value={selectedModel}
-                onChange={(e) => onChangeModel(e.target.value)}
-                aria-label="Selecionar modelo"
-                className={
-                  isSimple
-                    ? 'max-w-[96px] sm:max-w-none truncate bg-transparent border border-transparent hover:border-subtle hover:bg-elevated rounded-[8px] px-1.5 sm:px-2 py-1 text-[11px] sm:text-xs text-sec hover:text-main cursor-pointer focus:outline-none transition-colors'
-                    : 'btn-tactile !py-1 !px-2 font-mono-tech text-[11px] focus:outline-none'
-                }
-              >
-                {MODEL_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {isSimple ? opt.label : `Modelo: ${opt.label}`}
-                  </option>
-                ))}
-              </select>
+              {aiConnected ? (
+                <select
+                  value={selectedModel}
+                  onChange={(e) => onChangeModel(e.target.value)}
+                  aria-label="Selecionar modelo"
+                  className={
+                    isSimple
+                      ? 'max-w-[96px] sm:max-w-none truncate bg-transparent border border-transparent hover:border-subtle hover:bg-elevated rounded-lg px-1.5 sm:px-2 py-1 text-[11px] sm:text-xs text-sec hover:text-main cursor-pointer focus:outline-none transition-colors'
+                      : 'btn-tactile !py-1 !px-2 font-mono-tech text-[11px] focus:outline-none'
+                  }
+                >
+                  {MODEL_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {isSimple ? opt.label : `Modelo: ${opt.label}`}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onOpenOnboarding?.()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-subtle bg-panel hover:border-accent text-[11px] text-sec hover:text-accent cursor-pointer transition-colors shrink-0"
+                  title="Nenhuma IA conectada — clique para conectar uma conta ou chave"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-mut shrink-0" />
+                  <span className="whitespace-nowrap">Modo local (0 tok) · Conectar IA</span>
+                </button>
+              )}
 
               {uiMode === 'pro' && (
                 <select

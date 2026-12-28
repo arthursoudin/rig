@@ -60,6 +60,8 @@ interface WorkbenchPageProps {
   onChangeModel: (modelId: string) => void;
   onChangeTokenEconomy: (mode: TokenEconomyMode) => void;
   onOpenSettings: () => void;
+  aiConnected?: boolean;
+  onOpenOnboarding?: () => void;
   onToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
@@ -96,6 +98,8 @@ export function WorkbenchPage({
   onChangeModel,
   onChangeTokenEconomy,
   onOpenSettings,
+  aiConnected = false,
+  onOpenOnboarding,
   onToast,
 }: WorkbenchPageProps) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -1071,6 +1075,25 @@ export function WorkbenchPage({
         onApprovePlan={(message) => handleApprovePlan(message)}
         onRevisePlan={handleRevisePlan}
         onUploadAttachment={handleUploadAttachment}
+        aiConnected={aiConnected}
+        onOpenOnboarding={onOpenOnboarding}
+        liveRenderProgress={
+          activeLiveRender
+            ? {
+                progress: activeLiveRender.progress,
+                stageLabel: activeLiveRender.stageLabel,
+                active:
+                  activeLiveRender.status !== 'completed' &&
+                  activeLiveRender.status !== 'failed' &&
+                  activeLiveRender.stage !== 'concluido' &&
+                  activeLiveRender.stage !== 'erro',
+              }
+            : null
+        }
+        readyPreviewUrl={previewMedia?.url ?? null}
+        onWatchNow={() => {
+          onSetDesktopRightOpen?.(true);
+        }}
         onToast={onToast}
       />
 
@@ -1125,6 +1148,10 @@ export function WorkbenchPage({
           onCloseDesktopRight={
             isSimple ? () => onSetDesktopRightOpen?.(false) : undefined
           }
+          onRequestFormat={(fmt) => {
+            void handleAddPreference('formato', fmt);
+            void handleSendMessage(`Re-exportar o vídeo atual no formato ${fmt}.`);
+          }}
           onToast={onToast}
         />
       </MobileDrawer>

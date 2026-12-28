@@ -222,8 +222,12 @@ export function Sidebar({
 
                     <button
                       type="button"
-                      onClick={() => onDeleteConversation(conv.id)}
-                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-lg text-mut hover:text-[var(--status-err)] cursor-pointer transition-opacity shrink-0"
+                      onClick={() => {
+                        if (window.confirm(`Excluir o projeto "${conv.title}"? Essa ação não pode ser desfeita.`)) {
+                          onDeleteConversation(conv.id);
+                        }
+                      }}
+                      className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 p-1 rounded-lg text-mut hover:text-[var(--status-err)] cursor-pointer transition-opacity shrink-0"
                       title="Excluir projeto"
                       aria-label={`Excluir conversa ${conv.title}`}
                     >

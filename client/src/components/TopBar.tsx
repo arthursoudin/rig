@@ -371,45 +371,43 @@ export function TopBar({
             </button>
           )}
 
-          {/* 1-click Theme Toggle directly matching RIG Studio prototype (desktop/tablet; inside Ajustes on mobile) */}
-          <button
-            type="button"
-            onClick={() => onChangeTheme(theme === 'dark' ? 'paper' : 'dark')}
-            className="hidden sm:inline-flex btn-tactile !py-1.5 !px-2.5 text-xs text-sec hover:text-main"
-            aria-label="Alternar tema claro e escuro"
-            title={theme === 'dark' ? 'Mudar para Papel Studio (claro)' : 'Mudar para Estúdio Noturno (escuro)'}
-          >
-            {theme === 'dark' ? <Sun size={14} className="text-comp" /> : <Moon size={14} className="text-accent" />}
-            <span>{theme === 'dark' ? 'Claro' : 'Escuro'}</span>
-          </button>
+          {/* 1-click Theme Toggle in Pro mode (in Simples it lives inside Ajustes to avoid duplication) */}
+          {!isSimple && (
+            <button
+              type="button"
+              onClick={() => onChangeTheme(theme === 'dark' ? 'paper' : 'dark')}
+              className="hidden sm:inline-flex btn-tactile !py-1.5 !px-2.5 text-xs text-sec hover:text-main"
+              aria-label="Alternar tema claro e escuro"
+              title={theme === 'dark' ? 'Mudar para Papel Studio (claro)' : 'Mudar para Estúdio Noturno (escuro)'}
+            >
+              {theme === 'dark' ? <Sun size={14} className="text-comp" /> : <Moon size={14} className="text-accent" />}
+              <span>{theme === 'dark' ? 'Claro' : 'Escuro'}</span>
+            </button>
+          )}
 
-          <div
-            className="inline-flex rounded-xl border border-subtle bg-elevated p-0.5 shrink-0"
-            role="group"
-            aria-label="Modo de interface"
-            title="Alternar entre interface limpa (Simples) e controles técnicos completos (Pro)"
-          >
-            <button
-              type="button"
-              onClick={() => onChangeUiMode('simple')}
-              className={`px-2 sm:px-2.5 py-1 rounded-[9px] text-[10px] sm:text-[11px] font-semibold cursor-pointer transition-colors border-0 ${
-                isSimple ? 'bg-accent text-white' : 'bg-transparent text-sec hover:text-main'
-              }`}
+          {!isSimple && (
+            <div
+              className="inline-flex rounded-xl border border-subtle bg-elevated p-0.5 shrink-0"
+              role="group"
+              aria-label="Modo de interface"
+              title="Alternar entre interface limpa (Simples) e controles técnicos completos (Pro)"
             >
-              Simples
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeUiMode('pro')}
-              className={`px-2 sm:px-2.5 py-1 rounded-[9px] text-[10px] sm:text-[11px] font-mono-tech font-medium cursor-pointer transition-colors border-0 ${
-                !isSimple
-                  ? 'bg-panel text-main studio-card'
-                  : 'bg-transparent text-sec hover:text-main'
-              }`}
-            >
-              Pro
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => onChangeUiMode('simple')}
+                className="px-2 sm:px-2.5 py-1 rounded-[9px] text-[10px] sm:text-[11px] font-semibold cursor-pointer transition-colors border-0 bg-transparent text-sec hover:text-main"
+              >
+                Simples
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeUiMode('pro')}
+                className="px-2 sm:px-2.5 py-1 rounded-[9px] text-[10px] sm:text-[11px] font-mono-tech font-medium cursor-pointer transition-colors border-0 bg-panel text-main studio-card"
+              >
+                Pro
+              </button>
+            </div>
+          )}
 
           {isSimple ? (
             <div ref={settingsRef} className="relative shrink-0">
@@ -473,7 +471,7 @@ export function TopBar({
                   </div>
 
                   {onOpenOnboarding && (
-                    <div className="pt-2 border-t border-subtle">
+                    <div className="pt-2 border-t border-subtle space-y-1">
                       <button
                         type="button"
                         onClick={() => {
@@ -484,6 +482,17 @@ export function TopBar({
                       >
                         <span className="font-medium">Checkup &amp; Setup</span>
                         <span className="text-[10px] text-accent font-mono-tech">Abrir</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChangeUiMode('pro');
+                          setSettingsOpen(false);
+                        }}
+                        className="w-full text-left px-2.5 py-2 rounded-xl hover-elevated flex items-center justify-between text-xs cursor-pointer transition-colors border-0 bg-transparent text-sec hover:text-main"
+                      >
+                        <span>Modo avançado (Pro)</span>
+                        <span className="text-[10px] font-mono-tech text-mut">Ativar</span>
                       </button>
                     </div>
                   )}
