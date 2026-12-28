@@ -414,6 +414,12 @@ export interface SystemTelemetryResponse {
   };
 }
 
+export interface UserProfileSetting {
+  name: string;
+  focus: string;
+  pace: string;
+}
+
 export interface RigSettings {
   theme: ThemeId;
   accent: AccentId;
@@ -422,6 +428,8 @@ export interface RigSettings {
   token_economy: TokenEconomyMode;
   render_quality: RenderQualityPreset;
   ui_mode: UiMode;
+  onboarding_completed?: boolean;
+  user_profile?: UserProfileSetting;
   quota_limits?: QuotaLimitsSetting;
   byoa_providers: {
     anthropic: ByoaProviderSetting;
@@ -443,6 +451,8 @@ export interface SettingsPatch {
   token_economy?: TokenEconomyMode;
   render_quality?: RenderQualityPreset;
   ui_mode?: UiMode;
+  onboarding_completed?: boolean;
+  user_profile?: Partial<UserProfileSetting>;
   quota_limits?: Partial<QuotaLimitsSetting>;
   byoa_providers?: {
     anthropic?: Partial<ByoaProviderSetting>;
@@ -648,6 +658,11 @@ export const rigApi = {
   cleanTempStorage: () =>
     requestJson<{ ok: boolean; freedBytes: number; removedCount: number }>(
       '/api/system/storage/clean-temp',
+      { method: 'POST' }
+    ),
+  seedDemoVideo: () =>
+    requestJson<{ ok: boolean; item: LibraryItem; created: boolean }>(
+      '/api/system/seed-demo',
       { method: 'POST' }
     ),
 

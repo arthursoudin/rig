@@ -18,6 +18,7 @@ import {
   type UiMode,
   type Workflow,
 } from './api/client';
+import { OnboardingWizard } from './components/OnboardingWizard';
 import { ToastStack, type ToastItem } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import { AgentsEnginePage } from './pages/AgentsEnginePage';
@@ -41,6 +42,7 @@ export function App() {
   const [manualRightPanel, setManualRightPanel] = useState<boolean | null>(null);
   const [rightPanelHasActivity, setRightPanelHasActivity] = useState(false);
   const [pendingSlashCommand, setPendingSlashCommand] = useState<string | null>(null);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const pushToast = useCallback(
@@ -96,6 +98,9 @@ export function App() {
         setApiOnline(Boolean(h.ok));
         setSystemStatus(s);
         setSettings(cfg);
+        if (cfg.onboarding_completed === false) {
+          setOnboardingOpen(true);
+        }
         document.documentElement.dataset.theme = cfg.theme;
         document.documentElement.dataset.accent = cfg.accent;
       } catch (err) {
@@ -351,6 +356,7 @@ export function App() {
         }}
         onToggleDesktopLeft={() => setLeftSidebarCollapsed((prev) => !prev)}
         onToggleDesktopRight={() => setManualRightPanel(!rightPanelVisible)}
+        onOpenOnboarding={() => setOnboardingOpen(true)}
       />
 
       <main className="flex-1 overflow-hidden relative">
@@ -412,6 +418,28 @@ export function App() {
           />
         )}
       </main>
+
+      <OnboardingWizard
+        open={onboardingOpen}
+        settings={settings}
+        onPatchSettings={patchSettings}
+        onRefreshStatus={refreshStatus}
+        onComplete={({ demoItem, suggestedPrompt }) => {
+          setOnboardingOpen(false);
+          setActivePage('workbench');
+          setRefreshTick((t) => t + 1);
+          if (suggestedPrompt) {
+            setPendingSlashCommand(suggestedPrompt);
+          }
+          if (demoItem) {
+            pushToast(`Vídeo de exemplo pronto (@${demoItem.handle}).`, 'success');
+          } else {
+            pushToast('Configuração concluída!', 'success');
+          }
+        }}
+        onClose={() => setOnboardingOpen(false)}
+        onToast={pushToast}
+      />
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>

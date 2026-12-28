@@ -41,6 +41,7 @@ interface TopBarProps {
   onToggleRightDrawer: () => void;
   onToggleDesktopLeft?: () => void;
   onToggleDesktopRight?: () => void;
+  onOpenOnboarding?: () => void;
 }
 
 const DESKTOP_TABS: Array<{ id: PageId; label: string }> = [
@@ -84,6 +85,7 @@ export function TopBar({
   onToggleRightDrawer,
   onToggleDesktopLeft,
   onToggleDesktopRight,
+  onOpenOnboarding,
 }: TopBarProps) {
   const [engineOpen, setEngineOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
@@ -469,6 +471,22 @@ export function TopBar({
                       );
                     })}
                   </div>
+
+                  {onOpenOnboarding && (
+                    <div className="pt-2 border-t border-subtle">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onOpenOnboarding();
+                          setSettingsOpen(false);
+                        }}
+                        className="w-full text-left px-2.5 py-2 rounded-xl hover-elevated flex items-center justify-between text-xs cursor-pointer transition-colors border-0 bg-transparent text-main"
+                      >
+                        <span className="font-medium">Checkup &amp; Setup</span>
+                        <span className="text-[10px] text-accent font-mono-tech">Abrir</span>
+                      </button>
+                    </div>
+                  )}
 
                   <div className="pt-2.5 border-t border-subtle">{renderThemeControls()}</div>
                 </div>

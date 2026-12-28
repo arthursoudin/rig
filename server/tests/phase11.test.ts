@@ -374,4 +374,50 @@ describe('Phase 11 — RIG Studio 3D UI Showcase Motion Engine & Skills', () => 
     assert.equal(fs.existsSync(tempFile), false, 'temp asset should be removed');
     assert.equal(fs.existsSync(uiCardPath), true, 'uploaded user file must stay untouched');
   });
+
+  it('persists onboarding_completed/user_profile and idempotently seeds a real demo MP4', async () => {
+    const initial = (await (await fetch(`${baseUrl}/api/settings`)).json()) as {
+      onboarding_completed: boolean;
+      user_profile: { name: string; focus: string; pace: string };
+    };
+    assert.equal(initial.onboarding_completed, false);
+
+    const patched = (await (
+      await fetch(`${baseUrl}/api/settings`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          onboarding_completed: true,
+          user_profile: { name: 'Arthur', focus: 'showcase3d', pace: 'agil' },
+        }),
+      })
+    ).json()) as typeof initial;
+    assert.equal(patched.onboarding_completed, true);
+    assert.equal(patched.user_profile.name, 'Arthur');
+    assert.equal(patched.user_profile.focus, 'showcase3d');
+    assert.equal(patched.user_profile.pace, 'agil');
+
+    const seed1Res = await fetch(`${baseUrl}/api/system/seed-demo`, { method: 'POST' });
+    assert.equal(seed1Res.status, 201);
+    const seed1 = (await seed1Res.json()) as {
+      ok: boolean;
+      created: boolean;
+      item: { handle: string; file_path: string };
+    };
+    assert.equal(seed1.ok, true);
+    assert.equal(seed1.created, true);
+    assert.equal(seed1.item.handle, 'demo_rig');
+    const demoFull = path.join(storageDir, seed1.item.file_path);
+    assert.ok(fs.existsSync(demoFull) && fs.statSync(demoFull).size > 10_000);
+
+    const demoProbe = await probeMedia(demoFull);
+    assert.ok(demoProbe.codec?.includes('h264'));
+    assert.equal(demoProbe.hasAudio, true);
+    assert.ok(demoProbe.durationSec >= 3.5);
+
+    const seed2Res = await fetch(`${baseUrl}/api/system/seed-demo`, { method: 'POST' });
+    assert.equal(seed2Res.status, 200);
+    const seed2 = (await seed2Res.json()) as { created: boolean };
+    assert.equal(seed2.created, false);
+  });
 });

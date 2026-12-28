@@ -314,9 +314,9 @@ export function SystemTelemetryDock({
               </div>
             )}
             <div className="text-[10px] text-mut font-mono-tech leading-snug">
-              RIG: {fmtBytes(telemetry.pc.storage.rigBytes)} (brutos{' '}
-              {fmtBytes(telemetry.pc.storage.uploadsBytes)} • exports{' '}
-              {fmtBytes(telemetry.pc.storage.exportsBytes)})
+              RIG: {fmtBytes(telemetry.pc.storage.rigBytes)} · brutos{' '}
+              {fmtBytes(telemetry.pc.storage.uploadsBytes)} · exp{' '}
+              {fmtBytes(telemetry.pc.storage.exportsBytes)}
             </div>
           </div>
 

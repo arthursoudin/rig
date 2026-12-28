@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -398,6 +399,116 @@ export function createHealthRouter(deps: RouteDeps): Router {
       }
 
       res.json({ ok: true, freedBytes, removedCount });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/system/seed-demo', async (_req, res, next) => {
+    try {
+      const existing = deps.db
+        .prepare(`SELECT * FROM library_items WHERE engine = 'editor' AND handle = 'demo_rig' LIMIT 1`)
+        .get() as
+        | {
+            id: string;
+            engine: string;
+            category: string;
+            name: string;
+            handle: string;
+            file_path: string | null;
+            metadata_json: string;
+            created_at: string;
+          }
+        | undefined;
+
+      if (existing && existing.file_path && fs.existsSync(path.join(deps.storageDir, existing.file_path))) {
+        res.json({
+          ok: true,
+          created: false,
+          item: {
+            ...existing,
+            file_url: `/storage/${existing.file_path.replace(/^\/+/, '')}`,
+            metadata: safeJsonParse<Record<string, unknown>>(existing.metadata_json, {}),
+          },
+        });
+        return;
+      }
+
+      const relPath = path.posix.join('uploads', 'rig-demo-exemplo.mp4');
+      const fullPath = path.join(deps.storageDir, relPath);
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+
+      // Generate a crisp 4s 1280x720 H.264/AAC studio demo clip (tone + moving accent bar)
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-y',
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f', 'lavfi', '-i', 'color=c=#0B0F17:s=1280x720:r=30:d=4.0',
+          '-f', 'lavfi', '-i', 'color=c=#2563EB:s=360x180:r=30:d=4.0',
+          '-f', 'lavfi', '-i', 'color=c=#EA580C:s=24x24:r=30:d=4.0',
+          '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1.2',
+          '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=stereo:d=1.0',
+          '-f', 'lavfi', '-i', 'sine=frequency=523:duration=1.8',
+          '-filter_complex',
+          "[0:v][1:v]overlay=x='180+560*(t/4.0)':y='270':shortest=1[v1];" +
+            "[v1][2:v]overlay=x='210+560*(t/4.0)':y='298':shortest=1[v];" +
+            "[3:a]aresample=44100,aformat=channel_layouts=stereo[a0];" +
+            "[4:a]aresample=44100,aformat=channel_layouts=stereo[a1];" +
+            "[5:a]aresample=44100,aformat=channel_layouts=stereo[a2];" +
+            "[a0][a1][a2]concat=n=3:v=0:a=1[a]",
+          '-map', '[v]',
+          '-map', '[a]',
+          '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+          '-c:a', 'aac', '-b:a', '128k',
+          '-shortest',
+          '-movflags', '+faststart',
+          fullPath,
+        ],
+        { timeout: 20_000 }
+      );
+
+      const stat = fs.statSync(fullPath);
+      const id = existing?.id ?? crypto.randomUUID();
+      const now = new Date().toISOString();
+      const metadata = {
+        mimeType: 'video/mp4',
+        sizeBytes: stat.size,
+        durationSec: 4.0,
+        demoClip: true,
+        description: 'Clipe de demonstração gerado localmente para testar cortes e 9:16.',
+      };
+
+      if (existing) {
+        deps.db
+          .prepare(
+            `UPDATE library_items SET file_path = ?, metadata_json = ? WHERE id = ?`
+          )
+          .run(relPath, JSON.stringify(metadata), existing.id);
+      } else {
+        deps.db
+          .prepare(
+            `INSERT INTO library_items (id, engine, category, name, handle, file_path, metadata_json, created_at)
+             VALUES (?, 'editor', 'raw_videos', 'Vídeo de Exemplo RIG', 'demo_rig', ?, ?, ?)`
+          )
+          .run(id, relPath, JSON.stringify(metadata), now);
+      }
+
+      const item = {
+        id,
+        engine: 'editor' as const,
+        category: 'raw_videos' as const,
+        name: 'Vídeo de Exemplo RIG',
+        handle: 'demo_rig',
+        file_path: relPath,
+        file_url: `/storage/${relPath}`,
+        metadata,
+        created_at: existing?.created_at ?? now,
+      };
+      deps.events.emit('library:updated', { action: 'created', item });
+      res.status(existing ? 200 : 201).json({ ok: true, created: !existing, item });
     } catch (err) {
       next(err);
     }

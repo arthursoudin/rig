@@ -60,6 +60,17 @@ export function readRawSettings(db: Database.Database): RigSettings {
     token_economy: safeJsonParse(map.get('token_economy'), DEFAULT_SETTINGS.token_economy),
     render_quality: safeJsonParse(map.get('render_quality'), DEFAULT_SETTINGS.render_quality),
     ui_mode: safeJsonParse(map.get('ui_mode'), DEFAULT_SETTINGS.ui_mode),
+    onboarding_completed: safeJsonParse(
+      map.get('onboarding_completed'),
+      DEFAULT_SETTINGS.onboarding_completed ?? false
+    ),
+    user_profile: {
+      ...DEFAULT_SETTINGS.user_profile!,
+      ...safeJsonParse<Partial<NonNullable<RigSettings['user_profile']>>>(
+        map.get('user_profile'),
+        {}
+      ),
+    },
     quota_limits: {
       ...DEFAULT_SETTINGS.quota_limits!,
       ...safeJsonParse<Partial<NonNullable<RigSettings['quota_limits']>>>(

@@ -497,6 +497,12 @@ export interface SystemTelemetryResponse {
   };
 }
 
+export interface UserProfileSetting {
+  name: string;
+  focus: string;
+  pace: string;
+}
+
 export interface RigSettings {
   theme: ThemeId;
   accent: AccentId;
@@ -505,6 +511,8 @@ export interface RigSettings {
   token_economy: TokenEconomyMode;
   render_quality: RenderQualityPreset;
   ui_mode: UiMode;
+  onboarding_completed?: boolean;
+  user_profile?: UserProfileSetting;
   quota_limits?: QuotaLimitsSetting;
   byoa_providers: {
     anthropic: ByoaProviderSetting;

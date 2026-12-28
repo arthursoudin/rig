@@ -43,6 +43,14 @@ const patchSettingsSchema = z.object({
   token_economy: z.enum(TOKEN_ECONOMY_MODES).optional(),
   render_quality: z.enum(RENDER_QUALITY_PRESETS).optional(),
   ui_mode: z.enum(UI_MODES).optional(),
+  onboarding_completed: z.boolean().optional(),
+  user_profile: z
+    .object({
+      name: z.string().trim().max(60).optional(),
+      focus: z.string().trim().max(40).optional(),
+      pace: z.string().trim().max(40).optional(),
+    })
+    .optional(),
   quota_limits: z
     .object({
       window5hTokens: z.number().finite().min(10_000).max(50_000_000).optional(),
@@ -127,6 +135,13 @@ export function createSettingsRouter(deps: RouteDeps): Router {
         token_economy: parsed.token_economy ?? current.token_economy,
         render_quality: parsed.render_quality ?? current.render_quality,
         ui_mode: parsed.ui_mode ?? current.ui_mode,
+        onboarding_completed:
+          parsed.onboarding_completed ?? current.onboarding_completed ?? false,
+        user_profile: {
+          name: parsed.user_profile?.name ?? current.user_profile?.name ?? '',
+          focus: parsed.user_profile?.focus ?? current.user_profile?.focus ?? 'shorts',
+          pace: parsed.user_profile?.pace ?? current.user_profile?.pace ?? 'limpo',
+        },
         quota_limits: {
           window5hTokens:
             parsed.quota_limits?.window5hTokens ?? current.quota_limits?.window5hTokens ?? 250_000,

@@ -167,6 +167,12 @@ export const DEFAULT_SETTINGS: RigSettings = {
   token_economy: 'balanced',
   render_quality: 'standard',
   ui_mode: 'simple',
+  onboarding_completed: false,
+  user_profile: {
+    name: '',
+    focus: 'shorts',
+    pace: 'limpo',
+  },
   quota_limits: {
     window5hTokens: 250_000,
     weeklyTokens: 2_500_000,
