@@ -155,7 +155,7 @@ export function App() {
   async function handleChangeTheme(theme: ThemeId) {
     try {
       await patchSettings({ theme });
-      pushToast(theme === 'paper' ? 'Tema: Papel Quente' : 'Tema: Estúdio Escuro', 'info');
+      pushToast(theme === 'paper' ? 'Tema: Papel Studio' : 'Tema: Estúdio Noturno', 'info');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Erro ao salvar tema.', 'error');
     }

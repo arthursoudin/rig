@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  Download,
   FileAudio,
   FileCode2,
   Film,
   FolderOpen,
   Image as ImageIcon,
+  LayoutGrid,
   MessageSquare,
   Plus,
   Sparkles,
@@ -23,6 +25,7 @@ import {
   type LibraryItem,
   type UiMode,
 } from '../api/client';
+import { RigStudioLogo } from './RigStudioLogo';
 
 export interface CategoryBucket {
   items: LibraryItem[];
@@ -34,12 +37,16 @@ interface SidebarProps {
   engineMeta: EngineMeta;
   uiMode?: UiMode;
   libraryBuckets: Record<string, CategoryBucket>;
+  libraryTotal?: number;
+  queueTotal?: number;
   conversations: Conversation[];
   activeConversationId: string | null;
+  onResetHome?: () => void;
   onNewConversation: () => void;
   onSelectConversation: (conversationId: string) => void;
   onDeleteConversation: (conversationId: string) => void;
   onOpenLibraryModal: (category: string) => void;
+  onOpenQueue?: () => void;
   onInsertHandle: (item: LibraryItem) => void;
   onOpenSettings: () => void;
   onCloseMobile: () => void;
@@ -47,10 +54,10 @@ interface SidebarProps {
 
 function getItemIcon(item: LibraryItem) {
   if (isVideoItem(item)) return <Film size={12} className="text-accent shrink-0" />;
-  if (isAudioItem(item)) return <FileAudio size={12} className="text-accent shrink-0" />;
+  if (isAudioItem(item)) return <FileAudio size={12} className="text-comp shrink-0" />;
   if (isImageItem(item)) return <ImageIcon size={12} className="text-accent shrink-0" />;
   if (item.category.includes('skill')) return <FileCode2 size={12} className="text-sec shrink-0" />;
-  return <Sparkles size={12} className="text-sec shrink-0" />;
+  return <Sparkles size={12} className="text-comp shrink-0" />;
 }
 
 export function Sidebar({
@@ -58,18 +65,23 @@ export function Sidebar({
   engineMeta,
   uiMode = 'simple',
   libraryBuckets,
+  libraryTotal,
+  queueTotal = 0,
   conversations,
   activeConversationId,
+  onResetHome,
   onNewConversation,
   onSelectConversation,
   onDeleteConversation,
   onOpenLibraryModal,
+  onOpenQueue,
   onInsertHandle,
   onOpenSettings,
   onCloseMobile,
 }: SidebarProps) {
   // Always start collapsed by default and reset on engine switch
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [libsSectionOpen, setLibsSectionOpen] = useState(false);
   const isSimple = uiMode === 'simple';
 
   useEffect(() => {
@@ -88,194 +100,83 @@ export function Sidebar({
     });
   }
 
+  const computedLibTotal =
+    libraryTotal ??
+    Object.values(libraryBuckets).reduce((acc, b) => acc + (b?.total ?? 0), 0);
   const submodeLabelMap = new Map(engineMeta.submodes.map((s) => [s.id, s.label]));
+  const defaultLibCat =
+    activeEngine === 'editor' ? 'raw_videos' : 'assets_gameplays';
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Top Action */}
-      <div className="p-3 border-b border-subtle flex items-center justify-between gap-2 shrink-0">
+    <div className="flex flex-col justify-between h-full bg-sidebar select-none">
+      {/* Top & Scrollable Content */}
+      <div className="p-3.5 flex flex-col gap-3 min-h-0 flex-1 overflow-y-auto">
+        {/* Studio Brand Row (mobile drawer only — desktop shows single logo in TopBar) */}
+        <div className="lg:hidden flex items-center justify-between px-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (onResetHome) onResetHome();
+              else onNewConversation();
+              onCloseMobile();
+            }}
+            className="flex items-center gap-2.5 text-left cursor-pointer bg-transparent border-0 p-0 group focus:outline-none"
+            title="Voltar para o início"
+          >
+            <RigStudioLogo size={32} withWordmark />
+          </button>
+
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="p-1.5 rounded-lg text-mut hover:text-main hover-elevated transition-colors cursor-pointer bg-transparent border-0"
+            aria-label="Fechar lateral"
+          >
+            <X size={15} />
+          </button>
+        </div>
+
+        {/* + Novo projeto */}
         <button
           type="button"
           onClick={() => {
             onNewConversation();
             onCloseMobile();
           }}
-          className={`${isSimple ? 'btn-accent' : 'btn-tactile'} w-full justify-center`}
+          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-panel border border-subtle hover:border-strong text-sm font-medium text-main transition-all cursor-pointer studio-card shrink-0"
         >
-          <Plus size={14} />
-          <span>Nova Conversa</span>
+          <Plus size={16} className="text-accent shrink-0" />
+          <span>{isSimple ? 'Novo projeto' : 'Nova Conversa'}</span>
         </button>
-        <button
-          type="button"
-          onClick={onCloseMobile}
-          className="lg:hidden btn-tactile !p-1.5"
-          aria-label="Fechar lateral"
-        >
-          <X size={14} />
-        </button>
-      </div>
 
-      {/* Scrollable Middle */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-4">
-        {/* Engine-exclusive Libraries (collapsed by default, max 5 visible + modal) */}
-        <div>
-          <div className="flex items-center justify-between mb-2 px-1">
-            <span className="text-[10px] font-mono-tech uppercase tracking-wider text-mut">
-              {isSimple
-                ? 'Arquivos'
-                : `BIBLIOTECAS // ${activeEngine === 'editor' ? 'EDITOR' : 'CRIADOR'}`}
+        {/* Projetos Recentes */}
+        <div className="mt-0.5 space-y-1">
+          <div className="px-2.5 mb-1.5 flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-mut">
+              {isSimple ? 'Projetos recentes' : 'CONVERSAS RECENTES'}
             </span>
-            {!isSimple && <span className="text-[10px] font-mono-tech text-mut">máx 5</span>}
-          </div>
-
-          <div className="space-y-1.5">
-            {engineMeta.categories.map((cat) => {
-              const bucket = libraryBuckets[cat.id] ?? { items: [], total: 0 };
-              const isOpen = expanded.has(cat.id);
-              const visibleItems = bucket.items.slice(0, 5);
-              const remaining = Math.max(0, bucket.total - 5);
-
-              return (
-                <div
-                  key={cat.id}
-                  className="rounded-[9px] border-[1.5px] border-subtle bg-elevated overflow-hidden"
-                >
-                  <div className="flex items-center justify-between gap-1 px-2.5 py-1.5 hover-elevated">
-                    <button
-                      type="button"
-                      onClick={() => toggleCategory(cat.id)}
-                      className="flex-1 flex items-center gap-1.5 text-left min-w-0 cursor-pointer"
-                      aria-expanded={isOpen}
-                    >
-                      {isOpen ? (
-                        <ChevronDown size={13} className="text-sec shrink-0" />
-                      ) : (
-                        <ChevronRight size={13} className="text-sec shrink-0" />
-                      )}
-                      <span className="text-xs font-medium text-main truncate">
-                        {cat.label}
-                      </span>
-                    </button>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <span className="font-mono-tech text-[10px] text-mut px-1">
-                        {bucket.total}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onOpenLibraryModal(cat.id);
-                          onCloseMobile();
-                        }}
-                        className="p-0.5 rounded-[5px] text-sec hover:text-accent cursor-pointer"
-                        title={`Adicionar ou gerenciar ${cat.label}`}
-                        aria-label={`Gerenciar ${cat.label}`}
-                      >
-                        <Plus size={12} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {isOpen && (
-                    <div className="border-t border-subtle bg-panel/60 p-1.5 space-y-0.5">
-                      {visibleItems.length === 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onOpenLibraryModal(cat.id);
-                            onCloseMobile();
-                          }}
-                          className="w-full px-2 py-1.5 rounded-[7px] text-[11px] text-mut hover:text-main hover-elevated flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <FolderOpen size={12} />
-                          <span>Vazio — enviar item</span>
-                        </button>
-                      ) : (
-                        visibleItems.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              onInsertHandle(item);
-                              onCloseMobile();
-                            }}
-                            className="w-full px-2 py-1.5 rounded-[7px] text-left hover-elevated flex items-center justify-between gap-2 cursor-pointer group"
-                            title={`Inserir @${item.handle} no chat`}
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              {getItemIcon(item)}
-                              <span className="text-[11px] text-main truncate">
-                                {item.name}
-                              </span>
-                            </div>
-                            {!isSimple && (
-                              <span className="font-mono-tech text-[10px] text-mut group-hover:text-accent shrink-0 truncate max-w-[82px]">
-                                @{item.handle}
-                              </span>
-                            )}
-                          </button>
-                        ))
-                      )}
-
-                      {bucket.total > 5 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onOpenLibraryModal(cat.id);
-                            onCloseMobile();
-                          }}
-                          className="w-full mt-1 px-2 py-1 rounded-[7px] border border-subtle bg-elevated hover-elevated text-[11px] font-mono-tech text-accent cursor-pointer text-center"
-                        >
-                          + mais ({remaining})
-                        </button>
-                      )}
-
-                      {bucket.total > 0 && bucket.total <= 5 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onOpenLibraryModal(cat.id);
-                            onCloseMobile();
-                          }}
-                          className="w-full mt-0.5 px-2 py-1 rounded-[7px] text-[10px] font-mono-tech text-mut hover:text-main cursor-pointer text-center"
-                        >
-                          Gerenciar
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Engine-exclusive Conversations History */}
-        <div className="pt-3 border-t border-subtle">
-          <div className="flex items-center justify-between mb-2 px-1">
-            <span className="text-[10px] font-mono-tech uppercase tracking-wider text-mut">
-              {isSimple ? 'Conversas' : 'CONVERSAS RECENTES'}
-            </span>
-            <span className="text-[10px] font-mono-tech text-mut">
-              {conversations.length}
-            </span>
+            {!isSimple && (
+              <span className="font-mono-tech text-[10px] text-mut">
+                {conversations.length}
+              </span>
+            )}
           </div>
 
           {conversations.length === 0 ? (
-            <div className="px-2 py-3 rounded-[9px] border border-dashed border-subtle text-center text-[11px] text-mut">
-              Nenhuma conversa ainda.
+            <div className="px-2.5 py-3 rounded-xl border border-dashed border-subtle text-center text-[11px] text-mut">
+              Nenhum projeto ainda.
             </div>
           ) : (
-            <div className="space-y-1">
+            <div className="flex flex-col gap-0.5">
               {conversations.map((conv) => {
                 const active = conv.id === activeConversationId;
                 return (
                   <div
                     key={conv.id}
-                    className={`group rounded-[9px] border-[1.5px] flex items-center justify-between gap-1 px-2.5 py-1.5 transition-colors ${
+                    className={`group rounded-xl flex items-center justify-between gap-1 px-2.5 py-2 transition-colors ${
                       active
-                        ? 'border-accent bg-accent-soft'
-                        : 'border-transparent hover:border-subtle hover-elevated'
+                        ? 'bg-panel border border-subtle studio-card'
+                        : 'border border-transparent hover-elevated'
                     }`}
                   >
                     <button
@@ -284,19 +185,23 @@ export function Sidebar({
                         onSelectConversation(conv.id);
                         onCloseMobile();
                       }}
-                      className="flex-1 text-left min-w-0 cursor-pointer"
+                      className="flex-1 text-left min-w-0 cursor-pointer bg-transparent border-0 p-0"
                     >
-                      <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="flex items-center gap-2 min-w-0">
                         <MessageSquare
-                          size={12}
+                          size={13}
                           className={active ? 'text-accent shrink-0' : 'text-mut shrink-0'}
                         />
-                        <span className="text-xs font-medium text-main truncate">
+                        <span
+                          className={`text-[13px] truncate ${
+                            active ? 'font-semibold text-main' : 'font-medium text-sec group-hover:text-main'
+                          }`}
+                        >
                           {conv.title}
                         </span>
                       </div>
                       {!isSimple && (
-                        <div className="flex items-center gap-1.5 mt-0.5 pl-[18px] text-[10px] font-mono-tech text-sec">
+                        <div className="flex items-center gap-1.5 mt-0.5 pl-[21px] text-[10px] font-mono-tech text-mut">
                           <span className="truncate">
                             {submodeLabelMap.get(conv.submode) ?? conv.submode}
                           </span>
@@ -309,8 +214,8 @@ export function Sidebar({
                     <button
                       type="button"
                       onClick={() => onDeleteConversation(conv.id)}
-                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[6px] text-mut hover:text-[var(--status-err)] cursor-pointer transition-opacity shrink-0"
-                      title="Excluir conversa"
+                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-lg text-mut hover:text-[var(--status-err)] cursor-pointer transition-opacity shrink-0"
+                      title="Excluir projeto"
                       aria-label={`Excluir conversa ${conv.title}`}
                     >
                       <Trash2 size={12} />
@@ -321,19 +226,181 @@ export function Sidebar({
             </div>
           )}
         </div>
+
+        {/* Engine-exclusive Libraries (collapsed by default; compact toggle in Simple, full list in Pro) */}
+        <div className="pt-2 border-t border-subtle/80">
+          {isSimple ? (
+            <button
+              type="button"
+              onClick={() => setLibsSectionOpen((prev) => !prev)}
+              className="w-full px-2.5 py-1.5 mb-1 flex items-center justify-between text-left cursor-pointer rounded-lg hover-elevated bg-transparent border-0"
+              aria-expanded={libsSectionOpen}
+            >
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-mut">
+                Arquivos do motor
+              </span>
+              {libsSectionOpen ? (
+                <ChevronDown size={13} className="text-mut" />
+              ) : (
+                <ChevronRight size={13} className="text-mut" />
+              )}
+            </button>
+          ) : (
+            <div className="flex items-center justify-between mb-2 px-2">
+              <span className="text-[10px] font-mono-tech uppercase tracking-wider text-mut">
+                BIBLIOTECAS // {activeEngine === 'editor' ? 'EDITOR' : 'CRIADOR'}
+              </span>
+              <span className="text-[10px] font-mono-tech text-mut">máx 5</span>
+            </div>
+          )}
+
+          {(!isSimple || libsSectionOpen) && (
+            <div className="space-y-1">
+              {engineMeta.categories.map((cat) => {
+                const bucket = libraryBuckets[cat.id] ?? { items: [], total: 0 };
+                const isOpen = expanded.has(cat.id);
+                const visibleItems = bucket.items.slice(0, 5);
+                const remaining = Math.max(0, bucket.total - 5);
+
+                return (
+                  <div
+                    key={cat.id}
+                    className="rounded-xl border border-subtle bg-panel overflow-hidden"
+                  >
+                    <div className="flex items-center justify-between gap-1 px-2.5 py-1.5 hover-elevated">
+                      <button
+                        type="button"
+                        onClick={() => toggleCategory(cat.id)}
+                        className="flex-1 flex items-center gap-1.5 text-left min-w-0 cursor-pointer bg-transparent border-0 p-0"
+                        aria-expanded={isOpen}
+                      >
+                        {isOpen ? (
+                          <ChevronDown size={13} className="text-sec shrink-0" />
+                        ) : (
+                          <ChevronRight size={13} className="text-sec shrink-0" />
+                        )}
+                        <span className="text-xs font-medium text-main truncate">
+                          {cat.label}
+                        </span>
+                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="font-mono-tech text-[10px] text-mut px-1">
+                          {bucket.total}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onOpenLibraryModal(cat.id);
+                            onCloseMobile();
+                          }}
+                          className="p-0.5 rounded-md text-sec hover:text-accent cursor-pointer bg-transparent border-0"
+                          title={`Adicionar ou gerenciar ${cat.label}`}
+                          aria-label={`Gerenciar ${cat.label}`}
+                        >
+                          <Plus size={12} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isOpen && (
+                      <div className="border-t border-subtle bg-base/40 p-1.5 space-y-0.5">
+                        {visibleItems.length === 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onOpenLibraryModal(cat.id);
+                              onCloseMobile();
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg text-[11px] text-mut hover:text-main hover-elevated flex items-center justify-center gap-1.5 cursor-pointer bg-transparent border-0"
+                          >
+                            <FolderOpen size={12} />
+                            <span>Vazio — enviar item</span>
+                          </button>
+                        ) : (
+                          visibleItems.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                onInsertHandle(item);
+                                onCloseMobile();
+                              }}
+                              className="w-full px-2 py-1.5 rounded-lg text-left hover-elevated flex items-center justify-between gap-2 cursor-pointer group bg-transparent border-0"
+                              title={`Inserir @${item.handle} no chat`}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {getItemIcon(item)}
+                                <span className="text-[11px] text-main truncate">
+                                  {item.name}
+                                </span>
+                              </div>
+                              {!isSimple && (
+                                <span className="font-mono-tech text-[10px] text-mut group-hover:text-accent shrink-0 truncate max-w-[82px]">
+                                  @{item.handle}
+                                </span>
+                              )}
+                            </button>
+                          ))
+                        )}
+
+                        {bucket.total > 5 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onOpenLibraryModal(cat.id);
+                              onCloseMobile();
+                            }}
+                            className="w-full mt-1 px-2 py-1 rounded-lg border border-subtle bg-elevated hover-elevated text-[11px] font-mono-tech text-accent cursor-pointer text-center"
+                          >
+                            + mais ({remaining})
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Footer */}
-      <div className="p-2.5 border-t border-subtle flex items-center justify-between text-[11px] text-sec shrink-0">
-        <span className="font-mono-tech text-[10px] text-mut truncate">
-          {isSimple ? 'Local • BYOA' : 'RIG v0.1 • BYOA'}
-        </span>
+      {/* Footer matching RIG Studio prototype */}
+      <div className="p-3 border-t border-subtle space-y-1 shrink-0">
         <button
           type="button"
-          onClick={onOpenSettings}
-          className="hover:text-main text-[11px] font-medium cursor-pointer"
+          onClick={() => {
+            onOpenLibraryModal(defaultLibCat);
+            onCloseMobile();
+          }}
+          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium text-sec hover:text-main hover-elevated transition-colors cursor-pointer bg-transparent border-0"
         >
-          Ajustes
+          <span className="flex items-center gap-2.5">
+            <LayoutGrid size={15} className="shrink-0" />
+            <span>Estilos &amp; Biblioteca</span>
+          </span>
+          <span className="font-mono-tech text-[11px] text-mut">
+            {computedLibTotal}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (onOpenQueue) onOpenQueue();
+            else onOpenSettings();
+            onCloseMobile();
+          }}
+          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium text-sec hover:text-main hover-elevated transition-colors cursor-pointer bg-transparent border-0"
+        >
+          <span className="flex items-center gap-2.5">
+            <Download size={15} className="shrink-0" />
+            <span>Fila de Exportação</span>
+          </span>
+          <span className="font-mono-tech px-2 py-0.5 rounded-full text-[11px] font-medium bg-elevated text-main border border-subtle">
+            {queueTotal}
+          </span>
         </button>
       </div>
     </div>

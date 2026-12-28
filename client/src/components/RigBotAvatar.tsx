@@ -40,7 +40,7 @@ export function RigBotAvatar({
         cx="18"
         cy="3.5"
         r="2.4"
-        fill="var(--accent)"
+        fill="var(--comp)"
         className={isWorking ? 'pulse-dot' : ''}
       />
 
@@ -89,14 +89,14 @@ export function RigBotAvatar({
         width="19"
         height="12.5"
         rx="4.2"
-        fill="#121418"
+        fill="#0B0F17"
       />
 
       {/* Expressive eyes */}
       {isHappy ? (
         <g strokeLinecap="round" strokeWidth="2.1" fill="none">
-          <path d="M12.2 20.2 Q14.3 17.2 16.4 20.2" stroke="#F2F2F0" />
-          <path d="M19.6 20.2 Q21.7 17.2 23.8 20.2" stroke="var(--accent)" />
+          <path d="M12.2 20.2 Q14.3 17.2 16.4 20.2" stroke="#F1F5F9" />
+          <path d="M19.6 20.2 Q21.7 17.2 23.8 20.2" stroke="var(--comp)" />
         </g>
       ) : isWorking ? (
         <g>
@@ -105,7 +105,7 @@ export function RigBotAvatar({
             cx="14.2"
             cy="19.3"
             r="2.4"
-            fill="var(--accent)"
+            fill="var(--comp)"
             className="pulse-dot"
           />
           {/* Right warm pill eye */}
@@ -115,7 +115,7 @@ export function RigBotAvatar({
             width="3.2"
             height="5.2"
             rx="1.6"
-            fill="#F2F2F0"
+            fill="#F1F5F9"
           />
         </g>
       ) : (
@@ -126,7 +126,7 @@ export function RigBotAvatar({
             width="3.1"
             height="5.4"
             rx="1.55"
-            fill="#F2F2F0"
+            fill="#F1F5F9"
           />
           <rect
             x="20.3"

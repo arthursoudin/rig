@@ -20,6 +20,7 @@ import type {
   RenderQualityPreset,
   RenderStatus,
   ReviewStatus,
+  UiClickEvent,
   WordCaptionSegment,
 } from '../types.js';
 import {
@@ -31,6 +32,7 @@ import {
   writeSrtFile,
 } from './ffmpeg.js';
 import { renderCommercialOverlayPng } from './commercialOverlay.js';
+import { render3dUiShowcase, type Motion3dPreset } from './motion3d.js';
 import { writeMotionGraphicsAss } from './motionGraphics.js';
 
 interface QueueRow {
@@ -446,6 +448,9 @@ export class RenderQueueWorker {
         'pan_left',
         'pan_right',
         'handheld',
+        'tilt_3d',
+        'orbit_3d',
+        'zoom_click',
       ]);
       const cameraMove: CameraMove =
         typeof rawCameraMove === 'string' &&
@@ -682,64 +687,142 @@ export class RenderQueueWorker {
             )
         : undefined;
 
-      const renderResult = await renderClip(
-        {
+      const is3dShowcase = Boolean(
+        inputFullPath &&
+          (params.showcase3d === true ||
+            cameraMove === 'tilt_3d' ||
+            cameraMove === 'orbit_3d' ||
+            cameraMove === 'zoom_click')
+      );
+
+      let renderResult: {
+        durationSec: number;
+        encoder: string;
+        removedSilenceCount: number;
+        usedMotionGraphics: boolean;
+        usedStreamCopy: boolean;
+        sizeBytes?: number;
+        warning?: string;
+      };
+
+      if (is3dShowcase && inputFullPath) {
+        emitLive('aplicando_camera_cor', 'Renderizando cena 3D + cursor...', 18);
+        const preset: Motion3dPreset =
+          cameraMove === 'zoom_click'
+            ? 'cursor_click_zoom'
+            : cameraMove === 'orbit_3d'
+              ? 'orbit_showcase'
+              : 'hero_tilt_3d';
+        const heroOverlay = overlays[0];
+        const rawClicks = Array.isArray(params.uiClicks)
+          ? (params.uiClicks as UiClickEvent[]).filter(
+              (c) =>
+                c &&
+                typeof c.timeSec === 'number' &&
+                typeof c.x === 'number' &&
+                typeof c.y === 'number'
+            )
+          : undefined;
+        const studioTheme: 'dark' | 'light' =
+          params.studioTheme === 'light' ? 'light' : 'dark';
+        const m3d = await render3dUiShowcase({
           inputPath: inputFullPath,
           outputPath: fullOutputPath,
-          startSec,
-          endSec,
-          durationSec,
           aspectRatio,
-          keepOriginalAspect,
-          subtitlePath: tmpSrtPath,
-          motionAssPath: tmpAssPath,
-          commercialOverlayPath: tmpOverlayPngPath,
-          commercialOverlayStartSec,
-          commercialOverlayEndSec,
-          keepRanges: rawKeepRanges && rawKeepRanges.length > 0 ? rawKeepRanges : undefined,
-          removeSilences: params.removeSilences === true,
-          silenceNoiseDb:
-            typeof params.silenceNoiseDb === 'number' ? params.silenceNoiseDb : undefined,
-          minSilenceSec:
-            typeof params.minSilenceSec === 'number' ? params.minSilenceSec : undefined,
-          speechPadSec:
-            typeof params.speechPadSec === 'number' ? params.speechPadSec : undefined,
-          punchInCuts: params.punchInCuts === true,
-          cameraMove,
-          colorGrade,
-          fadeInOut: params.fadeInOut === true,
-          normalizeAudio: params.normalizeAudio === true,
-          voiceEnhance: params.voiceEnhance === true,
-          autoReframe: params.autoReframe === true,
-          reframeAnchorX:
-            typeof params.reframeAnchorX === 'number' ? params.reframeAnchorX : undefined,
-          progressBar: params.progressBar === true,
-          accentHex,
           renderQuality,
-          bgMusicPath,
-          bgMusicVolume,
-          voiceoverPath,
-          syntheticCard: !inputFullPath && job.engine === 'creator',
+          durationSec,
+          preset,
+          studioTheme,
+          accentHex: accentHex || '#2563EB',
+          compHex: '#EA580C',
+          clicks: rawClicks,
+          headline: heroOverlay?.text,
+          subtitle: heroOverlay?.subtitle,
+          fadeInOut: params.fadeInOut !== false,
           signal: abort.signal,
-        },
-        (pct, telemetry) => {
-          const ts = new Date().toISOString();
-          this.db
-            .prepare(`UPDATE render_queue SET progress = ?, updated_at = ? WHERE id = ? AND status = 'processing'`)
-            .run(pct, ts, job.id);
-          this.emitJobUpdate(job.id);
-          emitLive(
-            pct >= 99 ? 'finalizando' : 'codificando',
-            pct >= 99 ? 'Finalizando MP4 e miniatura...' : 'Codificando vídeo em H.264/AAC...',
-            pct,
-            {
-              currentTimeSec: telemetry?.currentTimeSec ?? 0,
-              fps: telemetry?.fps ?? null,
-              speed: telemetry?.speed ?? null,
-            }
-          );
-        }
-      );
+          onProgress: (pct) => {
+            const ts = new Date().toISOString();
+            this.db
+              .prepare(`UPDATE render_queue SET progress = ?, updated_at = ? WHERE id = ? AND status = 'processing'`)
+              .run(pct, ts, job.id);
+            this.emitJobUpdate(job.id);
+            emitLive(
+              pct >= 99 ? 'finalizando' : 'codificando',
+              pct >= 99
+                ? 'Finalizando cena 3D...'
+                : 'Compondo perspectiva 3D e cursor animado...',
+              pct
+            );
+          },
+        });
+        renderResult = {
+          durationSec: m3d.durationSec,
+          encoder: 'libx264-3d',
+          removedSilenceCount: 0,
+          usedMotionGraphics: true,
+          usedStreamCopy: false,
+          sizeBytes: m3d.sizeBytes,
+        };
+      } else {
+        renderResult = await renderClip(
+          {
+            inputPath: inputFullPath,
+            outputPath: fullOutputPath,
+            startSec,
+            endSec,
+            durationSec,
+            aspectRatio,
+            keepOriginalAspect,
+            subtitlePath: tmpSrtPath,
+            motionAssPath: tmpAssPath,
+            commercialOverlayPath: tmpOverlayPngPath,
+            commercialOverlayStartSec,
+            commercialOverlayEndSec,
+            keepRanges: rawKeepRanges && rawKeepRanges.length > 0 ? rawKeepRanges : undefined,
+            removeSilences: params.removeSilences === true,
+            silenceNoiseDb:
+              typeof params.silenceNoiseDb === 'number' ? params.silenceNoiseDb : undefined,
+            minSilenceSec:
+              typeof params.minSilenceSec === 'number' ? params.minSilenceSec : undefined,
+            speechPadSec:
+              typeof params.speechPadSec === 'number' ? params.speechPadSec : undefined,
+            punchInCuts: params.punchInCuts === true,
+            cameraMove,
+            colorGrade,
+            fadeInOut: params.fadeInOut === true,
+            normalizeAudio: params.normalizeAudio === true,
+            voiceEnhance: params.voiceEnhance === true,
+            autoReframe: params.autoReframe === true,
+            reframeAnchorX:
+              typeof params.reframeAnchorX === 'number' ? params.reframeAnchorX : undefined,
+            progressBar: params.progressBar === true,
+            accentHex,
+            renderQuality,
+            bgMusicPath,
+            bgMusicVolume,
+            voiceoverPath,
+            syntheticCard: !inputFullPath && job.engine === 'creator',
+            signal: abort.signal,
+          },
+          (pct, telemetry) => {
+            const ts = new Date().toISOString();
+            this.db
+              .prepare(`UPDATE render_queue SET progress = ?, updated_at = ? WHERE id = ? AND status = 'processing'`)
+              .run(pct, ts, job.id);
+            this.emitJobUpdate(job.id);
+            emitLive(
+              pct >= 99 ? 'finalizando' : 'codificando',
+              pct >= 99 ? 'Finalizando MP4 e miniatura...' : 'Codificando vídeo em H.264/AAC...',
+              pct,
+              {
+                currentTimeSec: telemetry?.currentTimeSec ?? 0,
+                fps: telemetry?.fps ?? null,
+                speed: telemetry?.speed ?? null,
+              }
+            );
+          }
+        );
+      }
 
       // Generate preview thumbnail
       const thumbFilename = `thumb-${job.id.slice(0, 8)}.jpg`;

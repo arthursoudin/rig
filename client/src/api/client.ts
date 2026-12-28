@@ -36,7 +36,22 @@ export type CaptionStyle =
 export type CaptionSize = 'sm' | 'md' | 'lg';
 export type ColorGradePreset = 'natural' | 'clean_punch' | 'film_warm' | 'moody_cinema';
 export type EditLevel = 'minimal' | 'moderate' | 'editorial' | 'dynamic';
-export type CameraMove = 'static' | 'dolly_in' | 'pan_left' | 'pan_right' | 'handheld';
+export type CameraMove =
+  | 'static'
+  | 'dolly_in'
+  | 'pan_left'
+  | 'pan_right'
+  | 'handheld'
+  | 'tilt_3d'
+  | 'orbit_3d'
+  | 'zoom_click';
+export interface UiClickEvent {
+  timeSec: number;
+  x: number;
+  y: number;
+  label?: string;
+  zoom?: number;
+}
 export type FlowTransition = 'cut' | 'fade';
 export type FlowAssetKind =
   | 'storyboard_frame'
@@ -171,9 +186,9 @@ export const ACCENT_OPTIONS: ReadonlyArray<{
   label: string;
   hex: string;
 }> = [
-  { id: 'signal-orange', label: 'Laranja Sinal', hex: '#E85D2A' },
+  { id: 'cobalt-blue', label: 'Azul Studio', hex: '#2563EB' },
+  { id: 'signal-orange', label: 'Laranja Estúdio', hex: '#EA580C' },
   { id: 'tech-green', label: 'Verde Técnico', hex: '#22C55E' },
-  { id: 'cobalt-blue', label: 'Azul Cobalto', hex: '#3B82F6' },
   { id: 'amber', label: 'Âmbar', hex: '#F59E0B' },
   { id: 'studio-red', label: 'Vermelho Estúdio', hex: '#EF4444' },
 ];
@@ -432,6 +447,9 @@ export interface EditPlanItem {
   colorGrade?: ColorGradePreset;
   punchInCuts?: boolean;
   cameraMove?: CameraMove;
+  showcase3d?: boolean;
+  studioTheme?: 'dark' | 'light';
+  uiClicks?: UiClickEvent[];
   fadeInOut?: boolean;
   keepOriginalAspect?: boolean;
   silenceNoiseDb?: number;

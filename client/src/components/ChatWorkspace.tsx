@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   BookmarkPlus,
+  Box,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -23,6 +24,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { RigBotAvatar } from './RigBotAvatar';
+import { RigStudioLogo } from './RigStudioLogo';
 import {
   isVideoItem,
   MODEL_OPTIONS,
@@ -674,6 +676,13 @@ export function ChatWorkspace({
                           : 'Quero transformar meu vídeo em Shorts 9:16 com legendas limpas',
                       },
                       {
+                        icon: <Box size={16} className="text-comp" />,
+                        title: 'Motion 3D de Produto',
+                        desc: 'Tela em perspectiva, cursor clicando e zoom',
+                        prompt:
+                          'Aplique @demo_tela_cursor para montar uma demo 3D da tela com cursor clicando e zoom suave.',
+                      },
+                      {
                         icon: <Sparkles size={16} className="text-accent" />,
                         title: 'Limpar áudio e cor',
                         desc: 'Edição invisível e natural, sem exageros',
@@ -683,6 +692,12 @@ export function ChatWorkspace({
                       },
                     ]
                   : [
+                      {
+                        icon: <Box size={16} className="text-comp" />,
+                        title: 'Motion 3D de Produto',
+                        desc: 'Apresenta o app em 3D com cliques na tela',
+                        prompt: '/launch-3d Crie uma apresentação 3D em perspectiva com cursor clicando na interface.',
+                      },
                       {
                         icon: <Film size={16} className="text-accent" />,
                         title: 'Gameplay / Roblox',
@@ -704,39 +719,39 @@ export function ChatWorkspace({
                     ];
 
               return (
-                <div className="max-w-xl mx-auto py-4 sm:py-6 space-y-4">
-                  {/* Friendly RigBot Hero */}
+                <div className="max-w-2xl mx-auto py-2 sm:py-3 space-y-3.5">
+                  {/* Clean RIG Studio Hero */}
                   <div className="flex flex-col items-center text-center gap-2">
-                    <RigBotAvatar size={46} mood="idle" />
-                    <div className="space-y-1">
-                      <h2 className="text-xl sm:text-2xl font-semibold text-main tracking-tight">
+                    <RigStudioLogo size={42} />
+                    <div className="space-y-0.5">
+                      <h2 className="text-xl sm:text-[24px] font-bold text-main tracking-tight">
                         {activeEngine === 'editor'
                           ? 'Qual vídeo vamos editar hoje?'
                           : 'O que vamos criar do zero?'}
                       </h2>
-                      <p className="text-xs sm:text-sm text-sec">
-                        Arraste seu vídeo aqui ou escolha um atalho abaixo.
+                      <p className="text-xs text-sec max-w-md mx-auto">
+                        Envie um vídeo, captura de tela ou escolha um ponto de partida abaixo.
                       </p>
                     </div>
                   </div>
 
-                  {/* Tactile Dropzone */}
+                  {/* Clean Studio Dropzone */}
                   <div className="space-y-2">
                     <button
                       type="button"
                       onClick={() => attachInputRef.current?.click()}
-                      className="rig-card rig-card-interactive w-full p-3.5 cursor-pointer text-left"
+                      className="rig-card rig-card-interactive w-full p-2.5 cursor-pointer text-left"
                     >
-                      <div className="rounded-[9px] border-[1.5px] border-dashed border-strong/80 px-4 py-3.5 flex flex-col sm:flex-row items-center justify-center gap-3 text-center sm:text-left">
-                        <div className="w-10 h-10 rounded-[10px] bg-accent-soft border border-accent/30 flex items-center justify-center shrink-0">
-                          <Upload size={18} className="text-accent" />
+                      <div className="rounded-xl border border-dashed border-strong/80 px-4 py-3 flex flex-col sm:flex-row items-center justify-center gap-3 text-center sm:text-left bg-base/40">
+                        <div className="w-9 h-9 rounded-xl bg-accent-soft border border-accent/25 flex items-center justify-center shrink-0">
+                          <Upload size={17} className="text-accent" />
                         </div>
                         <div className="min-w-0">
-                          <div className="text-sm font-semibold text-main">
-                            Solte seu vídeo aqui ou clique para enviar
+                          <div className="text-[13px] font-semibold text-main">
+                            Solte seu vídeo ou tela aqui
                           </div>
-                          <div className="text-xs text-sec mt-0.5">
-                            MP4, MOV, WebM ou áudio • processado no seu PC
+                          <div className="text-[11px] text-sec mt-0.5">
+                            MP4, MOV, WebM, PNG ou áudio • 100% local no seu PC
                           </div>
                         </div>
                       </div>
@@ -753,7 +768,7 @@ export function ChatWorkspace({
                               onDraftChange(`Editar @${vid.handle} — `);
                               textareaRef.current?.focus();
                             }}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border-[1.5px] border-subtle bg-panel hover:border-accent text-xs font-mono-tech text-main cursor-pointer transition-colors"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-subtle bg-panel hover:border-accent text-xs font-mono-tech text-main cursor-pointer transition-colors studio-card"
                           >
                             <Film size={11} className="text-accent" />
                             <span className="truncate max-w-[160px]">@{vid.handle}</span>
@@ -763,8 +778,8 @@ export function ChatWorkspace({
                     )}
                   </div>
 
-                  {/* 3 Clean Action Cards (plain Portuguese, zero jargon) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {/* 2x2 Clean Action Cards (plain Portuguese, includes Motion 3D) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {simpleActions.map((act) => (
                       <button
                         key={act.title}
@@ -773,19 +788,21 @@ export function ChatWorkspace({
                           onDraftChange(act.prompt);
                           textareaRef.current?.focus();
                         }}
-                        className="rig-card rig-card-interactive p-3.5 text-left cursor-pointer space-y-1.5"
+                        className="rig-card rig-card-interactive p-3 text-left cursor-pointer flex items-start gap-2.5"
                       >
-                        <div className="w-8 h-8 rounded-[8px] bg-elevated border border-subtle flex items-center justify-center">
+                        <div className="w-8 h-8 rounded-xl bg-elevated border border-subtle flex items-center justify-center shrink-0 mt-0.5">
                           {act.icon}
                         </div>
-                        <div className="text-xs font-semibold text-main">{act.title}</div>
-                        <div className="text-[11px] text-sec leading-snug">{act.desc}</div>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-[13px] font-semibold text-main">{act.title}</div>
+                          <div className="text-[11px] text-sec leading-snug">{act.desc}</div>
+                        </div>
                       </button>
                     ))}
                   </div>
 
                   {/* Collapsible extra preferences & skill recipes */}
-                  <div className="pt-1 flex flex-col items-center gap-3">
+                  <div className="pt-0.5 flex flex-col items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => setShowSimpleExtras((prev) => !prev)}

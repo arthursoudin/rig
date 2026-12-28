@@ -161,7 +161,7 @@ CREATE INDEX IF NOT EXISTS idx_render_queue_conversation_created
 
 export const DEFAULT_SETTINGS: RigSettings = {
   theme: 'dark',
-  accent: 'signal-orange',
+  accent: 'cobalt-blue',
   active_engine: 'editor',
   default_model: 'anthropic:claude-3-7-sonnet',
   token_economy: 'balanced',
@@ -345,6 +345,21 @@ export const STARTER_WORKFLOWS: StarterWorkflowSeed[] = [
     ],
     avg_duration_sec: 45,
   },
+  {
+    id: 'wf-launch-3d',
+    engine: 'creator',
+    name: 'Lançamento 3D do App',
+    slash_command: '/launch-3d',
+    description:
+      'Transforma gravações ou prints da interface em um motion 3D com cursor animado, cliques e zoom suave.',
+    steps: [
+      { label: 'Captura da UI', tool: 'list_library' },
+      { label: 'Cenas 3D + Cursor', tool: 'render_3d_ui_showcase' },
+      { label: 'Aprovar Plano', tool: 'propose_edit_plan' },
+      { label: 'Renderizar MP4', tool: 'enqueue_render' },
+    ],
+    avg_duration_sec: 60,
+  },
 ];
 
 export interface StarterSkillSeed {
@@ -372,6 +387,9 @@ export interface StarterSkillSeed {
       captionSize?: CaptionSize;
       colorGrade: ColorGradePreset;
       punchInCuts?: boolean;
+      cameraMove?: 'static' | 'dolly_in' | 'pan_left' | 'pan_right' | 'handheld' | 'tilt_3d' | 'orbit_3d' | 'zoom_click';
+      showcase3d?: boolean;
+      studioTheme?: 'dark' | 'light';
       fadeInOut?: boolean;
       accentHex: string;
       overlays?: Array<{
@@ -741,6 +759,127 @@ export const STARTER_SKILLS: StarterSkillSeed[] = [
         captionStyle: 'kinetic_highlight',
         colorGrade: 'clean_punch',
         accentHex: '#F59E0B',
+      },
+    },
+  },
+  // ======================== 3D & UI SHOWCASE (4 skills) ========================
+  {
+    id: 'skill-showcase-produto-3d',
+    engine: 'editor',
+    category: 'cut_skills',
+    name: 'Showcase de Produto 3D',
+    handle: 'showcase_produto_3d',
+    metadata: {
+      description:
+        'Apresenta a tela do app ou site flutuando em perspectiva 3D suave, com brilho de vidro e iluminação Azul Studio.',
+      beginnerLabel: 'Showcase 3D de Produto',
+      editLevel: 'editorial',
+      prompt:
+        'Aplique apresentação 3D elegante (showcase3d=true, cameraMove=tilt_3d, format=16:9, studioTheme=light, accentHex=#2563EB) destacando o fluxo principal.',
+      preset: {
+        format: '16:9',
+        removeSilences: false,
+        normalizeAudio: true,
+        progressBar: false,
+        dynamicCaptions: false,
+        motionTheme: 'none',
+        captionStyle: 'whisper_clean',
+        colorGrade: 'natural',
+        cameraMove: 'tilt_3d',
+        showcase3d: true,
+        studioTheme: 'light',
+        fadeInOut: true,
+        accentHex: '#2563EB',
+      },
+    },
+  },
+  {
+    id: 'skill-demo-tela-cursor',
+    engine: 'editor',
+    category: 'cut_skills',
+    name: 'Demo de Tela com Cursor',
+    handle: 'demo_tela_cursor',
+    metadata: {
+      description:
+        'Cursor vetorial desliza até o botão certo, anima o clique com ondas em Azul/Âmbar e aplica zoom de mola suave.',
+      beginnerLabel: 'Demo com Cursor + Zoom',
+      editLevel: 'dynamic',
+      prompt:
+        'Monte uma demo guiada de tela (showcase3d=true, cameraMove=zoom_click, format=16:9) com cursor animado clicando na ação principal e zoom suave.',
+      preset: {
+        format: '16:9',
+        removeSilences: false,
+        normalizeAudio: true,
+        progressBar: false,
+        dynamicCaptions: false,
+        motionTheme: 'none',
+        captionStyle: 'whisper_clean',
+        colorGrade: 'clean_punch',
+        cameraMove: 'zoom_click',
+        showcase3d: true,
+        studioTheme: 'light',
+        fadeInOut: true,
+        accentHex: '#2563EB',
+      },
+    },
+  },
+  {
+    id: 'skill-launch-motion-3d',
+    engine: 'creator',
+    category: 'creation_skills',
+    name: 'Launch Motion 3D (Órbita)',
+    handle: 'launch_motion_3d',
+    metadata: {
+      description:
+        'Órbita cinematográfica em 3D para vídeos de lançamento de SaaS, apps e ferramentas com estética limpa de estúdio.',
+      beginnerLabel: 'Lançamento 3D (Órbita)',
+      editLevel: 'editorial',
+      prompt:
+        'Crie uma sequência de lançamento 3D (showcase3d=true, cameraMove=orbit_3d, studioTheme=dark, format=16:9) com títulos curtos e ritmo fluido.',
+      preset: {
+        format: '16:9',
+        removeSilences: false,
+        normalizeAudio: true,
+        progressBar: false,
+        dynamicCaptions: false,
+        motionTheme: 'none',
+        captionStyle: 'whisper_clean',
+        colorGrade: 'clean_punch',
+        cameraMove: 'orbit_3d',
+        showcase3d: true,
+        studioTheme: 'dark',
+        fadeInOut: true,
+        accentHex: '#2563EB',
+      },
+    },
+  },
+  {
+    id: 'skill-ui-story-vertical',
+    engine: 'creator',
+    category: 'creation_skills',
+    name: 'UI Story 3D (Reels/Shorts)',
+    handle: 'ui_story_vertical',
+    metadata: {
+      description:
+        'Adapta telas de app para vertical 9:16 com inclinação 3D, cliques animados e zoom direto no ponto de ação.',
+      beginnerLabel: 'UI Story 3D Vertical',
+      editLevel: 'dynamic',
+      prompt:
+        'Transforme a captura da interface em Reels/Shorts 9:16 com motion 3D (showcase3d=true, cameraMove=zoom_click, studioTheme=light).',
+      preset: {
+        format: '9:16',
+        removeSilences: false,
+        normalizeAudio: true,
+        progressBar: false,
+        dynamicCaptions: false,
+        motionTheme: 'none',
+        captionStyle: 'whisper_clean',
+        colorGrade: 'clean_punch',
+        cameraMove: 'zoom_click',
+        showcase3d: true,
+        studioTheme: 'light',
+        fadeInOut: true,
+        accentHex: '#2563EB',
       },
     },
   },

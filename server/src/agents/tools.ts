@@ -278,6 +278,30 @@ export const RIG_TOOL_DEFINITIONS: ReadonlyArray<RigToolDefinition> = [
       required: ['query'],
     },
   },
+  {
+    name: 'render_3d_ui_showcase',
+    description:
+      'Prepara (ou renderiza após aprovação) uma cena 3D de apresentação de tela/produto com inclinação perspectiva, brilho suave, cursor animado clicando e zoom de mola.',
+    parameters: {
+      type: 'object',
+      properties: {
+        file_id: { type: 'string', description: 'ID ou @handle do vídeo ou print na biblioteca.' },
+        preset: {
+          type: 'string',
+          description: 'hero_tilt_3d | cursor_click_zoom | orbit_showcase',
+        },
+        format: { type: 'string', description: '16:9 | 9:16 | 1:1' },
+        studio_theme: { type: 'string', description: 'light | dark' },
+        headline: { type: 'string', description: 'Título curto editorial opcional.' },
+        subtitle: { type: 'string', description: 'Rótulo mono curto opcional.' },
+        clicks: {
+          type: 'array',
+          description: 'Lista opcional de cliques: [{timeSec, x (0..1), y (0..1), zoom}].',
+        },
+      },
+      required: ['file_id'],
+    },
+  },
 ];
 
 export interface ProposedPlanItem extends ClipMotionOptions {
@@ -1544,6 +1568,109 @@ export async function executeRigTool(
         pexels_enabled: res.pexelsEnabled,
         candidates: res.candidates,
       };
+    }
+
+    case 'render_3d_ui_showcase': {
+      const target = resolveLibraryItem(
+        ctx.db,
+        ctx.engine,
+        typeof args.file_id === 'string' ? args.file_id : undefined
+      );
+      if (!target || !target.file_path) {
+        return { ok: false, error: 'Vídeo ou print não encontrado na biblioteca deste motor.' };
+      }
+      const rawPreset = typeof args.preset === 'string' ? args.preset : 'hero_tilt_3d';
+      const cameraMove =
+        rawPreset === 'cursor_click_zoom'
+          ? 'zoom_click'
+          : rawPreset === 'orbit_showcase'
+            ? 'orbit_3d'
+            : 'tilt_3d';
+      const format =
+        args.format === '9:16' || args.format === '1:1' ? args.format : '16:9';
+      const studioTheme = args.studio_theme === 'light' ? 'light' : 'dark';
+      const headline = typeof args.headline === 'string' ? args.headline.trim() : '';
+      const subtitle = typeof args.subtitle === 'string' ? args.subtitle.trim() : '';
+      const clicks = Array.isArray(args.clicks)
+        ? (args.clicks as Array<Record<string, unknown>>)
+            .filter((c) => c && Number.isFinite(Number(c.x)) && Number.isFinite(Number(c.y)))
+            .map((c) => ({
+              timeSec: Number.isFinite(Number(c.timeSec)) ? Number(c.timeSec) : 1.6,
+              x: Math.max(0.05, Math.min(0.95, Number(c.x))),
+              y: Math.max(0.05, Math.min(0.95, Number(c.y))),
+              ...(Number.isFinite(Number(c.zoom)) ? { zoom: Number(c.zoom) } : {}),
+            }))
+        : undefined;
+
+      const planItem: ProposedPlanItem = {
+        title: headline || `Showcase 3D — ${target.name}`,
+        format,
+        library_item_id: target.id,
+        handle: target.handle,
+        input_path: target.file_path,
+        cameraMove,
+        showcase3d: true,
+        studioTheme,
+        ...(clicks && clicks.length > 0 ? { uiClicks: clicks } : {}),
+        motionTheme: 'none',
+        fadeInOut: true,
+        accentHex: '#2563EB',
+        notes:
+          cameraMove === 'zoom_click'
+            ? 'Motion 3D com cursor animado clicando e zoom de mola suave.'
+            : cameraMove === 'orbit_3d'
+              ? 'Motion 3D com órbita horizontal e brilho de estúdio.'
+              : 'Motion 3D em perspectiva com iluminação Azul Studio.',
+        ...(headline
+          ? {
+              overlays: [
+                {
+                  type: 'callout_badge',
+                  text: headline,
+                  ...(subtitle ? { subtitle } : {}),
+                  startSec: 0,
+                  endSec: 4,
+                },
+              ],
+            }
+          : {}),
+      };
+
+      if (!ctx.allowRender) {
+        ctx.onPlanProposed?.({
+          summary: `Cena 3D (${rawPreset}) pronta para aprovação com @${target.handle}.`,
+          items: [planItem],
+        });
+        return {
+          ok: true,
+          status: 'awaiting_approval',
+          preset: rawPreset,
+          cameraMove,
+          item: planItem,
+        };
+      }
+
+      const jobId = crypto.randomUUID();
+      const now = new Date().toISOString();
+      ctx.db
+        .prepare(
+          `INSERT INTO render_queue (
+            id, conversation_id, engine, title, status, review_status, progress, input_path, output_path, params_json, error_message, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, 'queued', 'pending', 0, ?, NULL, ?, NULL, ?, ?)`
+        )
+        .run(
+          jobId,
+          ctx.conversationId,
+          ctx.engine,
+          planItem.title,
+          target.file_path,
+          JSON.stringify(planItem),
+          now,
+          now
+        );
+      ctx.events.emit('queue:updated', { action: 'enqueued', jobId });
+      ctx.onJobEnqueued?.();
+      return { ok: true, status: 'queued', jobId, cameraMove };
     }
 
     default:

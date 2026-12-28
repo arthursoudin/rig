@@ -74,21 +74,21 @@ describe('RIG Fase 1 REST API', () => {
     assert.equal(status.data.ok, true);
     assert.ok(status.data.engines.editor);
     assert.ok(status.data.engines.creator);
-    assert.equal(status.data.counts.workflows, 3);
+    assert.equal(status.data.counts.workflows, 4);
   });
 
   it('persists settings, masks secrets, and preserves existing secrets on masked/omitted PATCH', async () => {
     const initial = await apiJson('/api/settings');
     assert.equal(initial.status, 200);
     assert.equal(initial.data.theme, 'dark');
-    assert.equal(initial.data.accent, 'signal-orange');
+    assert.equal(initial.data.accent, 'cobalt-blue');
     assert.equal(initial.data.byoa_providers.anthropic.configured, false);
 
     const updated = await apiJson('/api/settings', {
       method: 'PATCH',
       body: JSON.stringify({
         theme: 'paper',
-        accent: 'cobalt-blue',
+        accent: 'signal-orange',
         byoa_providers: {
           anthropic: { enabled: true, apiKey: 'sk-ant-secret-key-9876' },
         },
@@ -101,7 +101,7 @@ describe('RIG Fase 1 REST API', () => {
     });
     assert.equal(updated.status, 200);
     assert.equal(updated.data.theme, 'paper');
-    assert.equal(updated.data.accent, 'cobalt-blue');
+    assert.equal(updated.data.accent, 'signal-orange');
     assert.equal(updated.data.byoa_providers.anthropic.configured, true);
     assert.ok(updated.data.byoa_providers.anthropic.apiKey.startsWith('••••'));
     assert.ok(!updated.data.byoa_providers.anthropic.apiKey.includes('secret-key'));

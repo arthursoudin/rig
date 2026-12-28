@@ -169,9 +169,9 @@ export function LiveEditMonitor({
     const isSimple = uiMode === 'simple';
 
     return (
-      <div className="space-y-2.5">
+      <div className="space-y-3">
         <div
-          className={`relative w-full ${aspectClass} rounded-[10px] border-[1.5px] border-strong bg-black overflow-hidden`}
+          className={`relative w-full ${aspectClass} rounded-2xl border border-strong/60 bg-[#0B0F17] overflow-hidden studio-card`}
         >
           {currentFrame ? (
             <img
@@ -187,27 +187,27 @@ export function LiveEditMonitor({
               }}
             />
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[#0D0E10] text-mut px-3 text-center">
+            <div className="w-full h-full flex flex-col items-center justify-center gap-2.5 bg-gradient-to-b from-[#162033] via-[#101726] to-[#0B0F17] text-white/70 px-3 text-center">
               <RigBotAvatar size={36} mood="working" />
               <span className="font-mono-tech text-[10px]">{liveRender.stageLabel}</span>
             </div>
           )}
 
           {/* Viewfinder corner crop guides */}
-          <div className="pointer-events-none absolute inset-2">
-            <span className="absolute top-0 left-0 w-3 h-3 border-t-2 border-l-2 border-accent rounded-tl-[2px]" />
-            <span className="absolute top-0 right-0 w-3 h-3 border-t-2 border-r-2 border-accent rounded-tr-[2px]" />
-            <span className="absolute bottom-0 left-0 w-3 h-3 border-b-2 border-l-2 border-accent rounded-bl-[2px]" />
-            <span className="absolute bottom-0 right-0 w-3 h-3 border-b-2 border-r-2 border-accent rounded-br-[2px]" />
+          <div className="pointer-events-none absolute inset-2.5">
+            <span className="absolute top-0 left-0 w-3 h-3 border-t-2 border-l-2 border-accent rounded-tl-[3px]" />
+            <span className="absolute top-0 right-0 w-3 h-3 border-t-2 border-r-2 border-accent rounded-tr-[3px]" />
+            <span className="absolute bottom-0 left-0 w-3 h-3 border-b-2 border-l-2 border-accent rounded-bl-[3px]" />
+            <span className="absolute bottom-0 right-0 w-3 h-3 border-b-2 border-r-2 border-accent rounded-br-[3px]" />
           </div>
 
           {/* Live HUD Top Strip */}
-          <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1.5 pointer-events-none">
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-black/80 border border-white/15 font-mono-tech text-[9px] text-white">
-              <RigBotAvatar size={16} mood="working" />
-              <span>AO VIVO • IA EDITANDO</span>
+          <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-1.5 pointer-events-none">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-black/75 border border-[var(--comp)]/40 font-mono-tech text-[9px] text-[var(--comp)]">
+              <span className="w-1.5 h-1.5 rounded-full bg-comp pulse-dot" />
+              <span>AO VIVO</span>
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-black/80 border border-white/15 font-mono-tech text-[9px] text-white/90">
+            <span className="px-2 py-0.5 rounded-full bg-black/75 border border-white/15 font-mono-tech text-[9px] text-white/90 tabular-nums">
               {liveRender.progress}%
             </span>
           </div>
@@ -217,7 +217,7 @@ export function LiveEditMonitor({
             <div className="pointer-events-none absolute inset-x-3 bottom-9 flex items-end justify-start">
               {liveRender.motionTheme === 'highlight_slash' ? (
                 <div
-                  className="px-2.5 py-1 bg-black/75 border-l-4 border-accent text-white font-mono-tech text-[10px] font-semibold uppercase tracking-wide"
+                  className="px-2.5 py-1 bg-black/75 border-l-4 border-comp text-white font-mono-tech text-[10px] font-semibold uppercase tracking-wide"
                   style={{ transform: 'skewX(-12deg)' }}
                 >
                   <span style={{ display: 'inline-block', transform: 'skewX(12deg)' }}>
@@ -226,7 +226,7 @@ export function LiveEditMonitor({
                 </div>
               ) : liveRender.motionTheme === 'cinema_hairline' ? (
                 <div className="w-full text-center space-y-1">
-                  <div className="font-serif text-[12px] text-[#F4F3EE] drop-shadow">
+                  <div className="font-serif text-[12px] text-[#F1F5F9] drop-shadow">
                     {liveRender.title.slice(0, 24)}
                   </div>
                   <div className="h-[1px] w-1/2 mx-auto bg-accent" />
@@ -265,7 +265,7 @@ export function LiveEditMonitor({
               return (
                 <div
                   key={step.key}
-                  className={`py-0.5 px-1 rounded-[5px] border text-center font-mono-tech text-[8px] truncate ${
+                  className={`py-0.5 px-1 rounded-md border text-center font-mono-tech text-[8px] truncate ${
                     active
                       ? 'border-accent bg-accent-soft text-accent font-semibold'
                       : done
@@ -280,11 +280,11 @@ export function LiveEditMonitor({
           </div>
         )}
 
-        {/* Smooth Progress Bar */}
-        <div className="space-y-1">
-          <div className="w-full h-2 rounded-full bg-base border border-subtle overflow-hidden">
+        {/* Smooth Studio Progress Bar (Azul -> Âmbar) */}
+        <div className="space-y-1.5">
+          <div className="w-full h-1.5 rounded-full bg-elevated border border-subtle overflow-hidden">
             <div
-              className="h-full bg-accent rounded-full transition-all duration-200"
+              className="h-full rounded-full transition-all duration-200 bg-gradient-to-r from-[var(--accent)] to-[var(--comp)]"
               style={{ width: `${Math.max(4, liveRender.progress)}%` }}
             />
           </div>
@@ -367,16 +367,16 @@ export function LiveEditMonitor({
     );
   }
 
-  // 3. STANDARD PLAYER (with Editado/Original compare, Save Last Frame & Copy Flow Prompt)
+  // 3. STANDARD PLAYER (with Editado/Original compare, Baixar MP4, Save Last Frame & Copy Flow Prompt)
   if (activeMediaSrc && previewMedia) {
     return (
-      <div className="space-y-2.5">
-        <div className="relative">
+      <div className="space-y-3">
+        <div className="relative rounded-2xl overflow-hidden border border-subtle bg-[#0B0F17] studio-card">
           {isImagePreview ? (
             <img
               src={activeMediaSrc}
               alt={previewMedia.title}
-              className="w-full max-h-60 object-contain rounded-[10px] border-[1.5px] border-subtle bg-black"
+              className="w-full max-h-64 object-contain bg-[#0B0F17]"
             />
           ) : (
             <video
@@ -384,7 +384,7 @@ export function LiveEditMonitor({
               src={activeMediaSrc}
               controls
               playsInline
-              className="w-full max-h-60 rounded-[10px] border-[1.5px] border-subtle bg-black"
+              className="w-full max-h-64 bg-[#0B0F17] block"
             />
           )}
         </div>
@@ -398,19 +398,31 @@ export function LiveEditMonitor({
           )}
         </div>
         {previewMedia.subtitle && (
-          <div className="text-[11px] text-mut">{previewMedia.subtitle}</div>
+          <div className="text-[11px] text-mut -mt-1.5">{previewMedia.subtitle}</div>
         )}
 
-        {/* Clean Action Strip: 1-click Cortar pelo Texto & Exportar FCPXML; Pro extras gated */}
+        {/* Clean Action Strip: Cortar pelo Texto, Baixar MP4, FCPXML; Pro extras gated */}
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          {!isImagePreview && (
+            <a
+              href={activeMediaSrc}
+              download
+              className="btn-accent !py-1.5 !px-2.5 text-[11px] no-underline"
+              title="Baixar vídeo renderizado em MP4"
+            >
+              <Download size={12} />
+              <span>Baixar MP4</span>
+            </a>
+          )}
+
           {onOpenTranscriptCutter && !isImagePreview && (
             <button
               type="button"
               onClick={onOpenTranscriptCutter}
-              className="btn-tactile !py-1 !px-2 text-[10px]"
+              className="btn-tactile !py-1.5 !px-2.5 text-[11px]"
               title="Abrir editor clicável para cortar erros, muletas e repetições pelo texto"
             >
-              <Scissors size={11} className="text-accent" />
+              <Scissors size={12} className="text-accent" />
               <span>Cortar pelo Texto</span>
             </button>
           )}
@@ -419,10 +431,10 @@ export function LiveEditMonitor({
             <a
               href={exportFcpxmlUrl}
               download
-              className="btn-tactile !py-1 !px-2 text-[10px] no-underline"
+              className="btn-tactile !py-1.5 !px-2.5 text-[11px] no-underline"
               title="Exportar projeto editável FCPXML para DaVinci Resolve, Premiere ou Final Cut"
             >
-              <Download size={11} />
+              <Download size={12} />
               <span>FCPXML</span>
             </a>
           )}

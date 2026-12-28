@@ -36,14 +36,39 @@ export type CaptionStyle =
 export type CaptionSize = 'sm' | 'md' | 'lg';
 export type ColorGradePreset = 'natural' | 'clean_punch' | 'film_warm' | 'moody_cinema';
 export type EditLevel = 'minimal' | 'moderate' | 'editorial' | 'dynamic';
-export type CameraMove = 'static' | 'dolly_in' | 'pan_left' | 'pan_right' | 'handheld';
+export type CameraMove =
+  | 'static'
+  | 'dolly_in'
+  | 'pan_left'
+  | 'pan_right'
+  | 'handheld'
+  | 'tilt_3d'
+  | 'orbit_3d'
+  | 'zoom_click';
 export type FlowTransition = 'cut' | 'fade';
+
+export interface UiClickEvent {
+  timeSec: number;
+  x: number;
+  y: number;
+  label?: string;
+  zoom?: number;
+}
 
 export const TOKEN_ECONOMY_MODES = ['ultra_eco', 'balanced', 'quality'] as const;
 export const RENDER_QUALITY_PRESETS = ['draft', 'standard', 'master'] as const;
 export const UI_MODES = ['simple', 'pro'] as const;
 export const CAPTION_SIZES = ['sm', 'md', 'lg'] as const;
-export const CAMERA_MOVES = ['static', 'dolly_in', 'pan_left', 'pan_right', 'handheld'] as const;
+export const CAMERA_MOVES = [
+  'static',
+  'dolly_in',
+  'pan_left',
+  'pan_right',
+  'handheld',
+  'tilt_3d',
+  'orbit_3d',
+  'zoom_click',
+] as const;
 
 export type LiveRenderStage =
   | 'preparando'
@@ -146,9 +171,9 @@ export const CATEGORY_STORAGE_SUBDIR: Record<LibraryCategory, StorageSubdir> = {
 };
 
 export const ACCENT_OPTIONS: ReadonlyArray<{ id: AccentId; label: string; hex: string }> = [
-  { id: 'signal-orange', label: 'Laranja Sinal', hex: '#E85D2A' },
+  { id: 'cobalt-blue', label: 'Azul Studio', hex: '#2563EB' },
+  { id: 'signal-orange', label: 'Laranja Estúdio', hex: '#EA580C' },
   { id: 'tech-green', label: 'Verde Técnico', hex: '#22C55E' },
-  { id: 'cobalt-blue', label: 'Azul Cobalto', hex: '#3B82F6' },
   { id: 'amber', label: 'Âmbar', hex: '#F59E0B' },
   { id: 'studio-red', label: 'Vermelho Estúdio', hex: '#EF4444' },
 ];
@@ -366,6 +391,9 @@ export interface ClipMotionOptions {
   colorGrade?: ColorGradePreset;
   punchInCuts?: boolean;
   cameraMove?: CameraMove;
+  showcase3d?: boolean;
+  studioTheme?: 'dark' | 'light';
+  uiClicks?: UiClickEvent[];
   ingredientHandles?: string[];
   fadeInOut?: boolean;
   keepOriginalAspect?: boolean;

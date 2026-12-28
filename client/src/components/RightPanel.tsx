@@ -19,7 +19,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { RigBotAvatar } from './RigBotAvatar';
 import {
   isAudioItem,
   isImageItem,
@@ -116,6 +115,9 @@ const CAMERA_OPTIONS: Array<{ value: CameraMove; label: string }> = [
   { value: 'pan_left', label: 'Pan ←' },
   { value: 'pan_right', label: 'Pan →' },
   { value: 'handheld', label: 'Handheld' },
+  { value: 'tilt_3d', label: 'Tilt 3D' },
+  { value: 'orbit_3d', label: 'Orbit 3D' },
+  { value: 'zoom_click', label: 'Zoom Clique' },
 ];
 
 export function RightPanel({
@@ -311,12 +313,6 @@ export function RightPanel({
   }
 
   const isSimple = uiMode === 'simple';
-  const isRenderingLive =
-    Boolean(liveRender) &&
-    liveRender?.status !== 'completed' &&
-    liveRender?.status !== 'failed' &&
-    liveRender?.stage !== 'concluido' &&
-    liveRender?.stage !== 'erro';
   const activeQueueCount =
     queueSummary.queued + queueSummary.processing + queueSummary.failed;
   const showPrefsSection = !isSimple || preferences.length > 0;
@@ -806,45 +802,81 @@ export function RightPanel({
         </section>
         )}
 
-        {/* 2. MONITOR AO VIVO (Hero first in Simple mode) */}
-        <section className={`p-3.5 space-y-2.5 ${isSimple ? 'order-1' : 'order-2'}`}>
+        {/* 2. PREVIEW DO VÍDEO (Hero first in Simple mode, matching RIG Studio prototype) */}
+        <section className={`p-4 space-y-3.5 ${isSimple ? 'order-1' : 'order-2'}`}>
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              {isSimple ? (
-                <RigBotAvatar
-                  size={20}
-                  mood={isRenderingLive ? 'working' : 'idle'}
-                />
-              ) : (
-                <Film size={12} className="text-accent" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                {!isSimple && <Film size={12} className="text-accent shrink-0" />}
+                <h3
+                  className={
+                    isSimple
+                      ? 'text-sm font-semibold text-main truncate'
+                      : 'font-mono-tech text-[10px] uppercase tracking-wider text-sec font-semibold'
+                  }
+                >
+                  {isSimple ? 'Preview do vídeo' : 'Monitor ao Vivo'}
+                </h3>
+              </div>
+              {isSimple && (
+                <p className="text-[11px] text-sec truncate mt-0.5">
+                  {matchedPreviewJob
+                    ? matchedPreviewJob.title
+                    : previewMedia?.subtitle || 'Versão mais recente'}
+                </p>
               )}
-              <h3
-                className={
-                  isSimple
-                    ? 'text-xs font-semibold text-main truncate'
-                    : 'font-mono-tech text-[10px] uppercase tracking-wider text-sec font-semibold'
-                }
-              >
-                Monitor ao Vivo
-              </h3>
             </div>
+
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={onOpenLibraryModal}
-                className="font-mono-tech text-[10px] text-sec hover:text-accent cursor-pointer"
-              >
-                Trocar
-              </button>
+              {isSimple && completedOrderedJobs.length > 0 && (
+                <div className="inline-flex items-center p-0.5 rounded-xl bg-elevated border border-subtle">
+                  {completedOrderedJobs.slice(0, 3).map((verJob, vIdx) => {
+                    const selected = matchedPreviewJob?.id === verJob.id;
+                    return (
+                      <button
+                        key={verJob.id}
+                        type="button"
+                        onClick={() =>
+                          verJob.output_url &&
+                          onSelectPreview({
+                            title: verJob.title,
+                            url: verJob.output_url,
+                            subtitle: `Versão v${vIdx + 1} (${String(verJob.params.format ?? '9:16')})`,
+                          })
+                        }
+                        className={`px-2 py-0.5 rounded-[8px] font-mono-tech text-[11px] font-medium cursor-pointer border-0 transition-colors ${
+                          selected
+                            ? 'bg-panel text-accent studio-card'
+                            : 'bg-transparent text-sec hover:text-main'
+                        }`}
+                        title={verJob.title}
+                      >
+                        v{vIdx + 1}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {!isSimple && (
+                <button
+                  type="button"
+                  onClick={onOpenLibraryModal}
+                  className="font-mono-tech text-[10px] text-sec hover:text-accent cursor-pointer bg-transparent border-0"
+                >
+                  Trocar
+                </button>
+              )}
+
               {isSimple && onCloseDesktopRight && (
                 <button
                   type="button"
                   onClick={onCloseDesktopRight}
-                  className="hidden lg:inline-flex p-1 rounded-[6px] text-mut hover:text-main hover-elevated cursor-pointer"
-                  title="Ocultar monitor"
+                  className="hidden lg:inline-flex p-1.5 rounded-lg text-mut hover:text-main hover-elevated cursor-pointer bg-transparent border-0"
+                  title="Fechar preview"
                   aria-label="Ocultar monitor"
                 >
-                  <X size={13} />
+                  <X size={14} />
                 </button>
               )}
             </div>
@@ -866,6 +898,50 @@ export function RightPanel({
             onOpenLibraryModal={onOpenLibraryModal}
             onToast={onToast}
           />
+
+          {/* Controles rápidos (RIG Studio card in Simples mode) */}
+          {isSimple && (
+            <div className="rounded-2xl bg-elevated/70 border border-subtle p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-main">Controles rápidos</span>
+                <button
+                  type="button"
+                  onClick={onOpenLibraryModal}
+                  className="text-[11px] font-medium text-accent hover:underline cursor-pointer bg-transparent border-0 p-0"
+                >
+                  Trocar mídia
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-sec">Formato alvo</span>
+                <div className="inline-flex p-0.5 rounded-xl bg-panel border border-subtle">
+                  {(['9:16', '16:9'] as const).map((fmt) => {
+                    const currentFmt = String(matchedPreviewJob?.params.format ?? '9:16');
+                    const active = currentFmt === fmt;
+                    return (
+                      <button
+                        key={fmt}
+                        type="button"
+                        onClick={() => {
+                          onToast(
+                            `Formato ${fmt} selecionado. Peça no chat para re-exportar se quiser ajustar.`,
+                            'info'
+                          );
+                        }}
+                        className={`font-mono-tech px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer border-0 ${
+                          active
+                            ? 'bg-accent-soft text-accent font-semibold'
+                            : 'bg-transparent text-sec hover:text-main'
+                        }`}
+                      >
+                        {fmt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* 3. CLIPES PRONTOS (hidden when empty in Simple) / SCENEBUILDER (Pro) */}

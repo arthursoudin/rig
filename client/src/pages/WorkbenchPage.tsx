@@ -1002,14 +1002,24 @@ export function WorkbenchPage({
           engineMeta={engineMeta}
           uiMode={uiMode}
           libraryBuckets={libraryBuckets}
+          libraryTotal={allEngineLibrary.length}
+          queueTotal={queueSummary.total}
           conversations={conversations}
           activeConversationId={activeConversationId}
+          onResetHome={() => {
+            setActiveConversationId(null);
+            setMessages([]);
+            setStreamingTasks(null);
+          }}
           onNewConversation={() => void startNewConversation()}
           onSelectConversation={(id) => void selectConversation(id)}
           onDeleteConversation={(id) => void deleteConversation(id)}
           onOpenLibraryModal={(catId) => {
             setLibraryModalCategory(catId);
             setLibraryModalOpen(true);
+          }}
+          onOpenQueue={() => {
+            onSetDesktopRightOpen?.(true);
           }}
           onInsertHandle={handleInsertHandle}
           onOpenSettings={onOpenSettings}

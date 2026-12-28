@@ -384,14 +384,21 @@ describe('Phase 6 — Anti-Slop Craft, FFmpeg Speed & Token Economy', () => {
     assert.equal(fastItem.keepOriginalAspect, true);
   });
 
-  it('audits 12 starter skills with zero clickbait clichés', () => {
-    assert.equal(STARTER_SKILLS.length, 12);
+  it('audits 16 starter skills with zero clickbait clichés', () => {
+    assert.equal(STARTER_SKILLS.length, 16);
     const editorHandles = STARTER_SKILLS.filter((s) => s.engine === 'editor').map(
+      (s) => s.handle
+    );
+    const creatorHandles = STARTER_SKILLS.filter((s) => s.engine === 'creator').map(
       (s) => s.handle
     );
     assert.ok(editorHandles.includes('edicao_invisivel'));
     assert.ok(editorHandles.includes('highlight_cirurgico'));
     assert.ok(editorHandles.includes('vlog_cinema'));
+    assert.ok(editorHandles.includes('showcase_produto_3d'));
+    assert.ok(editorHandles.includes('demo_tela_cursor'));
+    assert.ok(creatorHandles.includes('launch_motion_3d'));
+    assert.ok(creatorHandles.includes('ui_story_vertical'));
 
     const bannedPhrases = [
       'PRESTA ATENÇÃO',

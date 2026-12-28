@@ -3,7 +3,7 @@ import {
   ArrowLeft,
   ChevronDown,
   Menu,
-  MonitorPlay,
+  Moon,
   PanelLeft,
   PanelRight,
   Settings,
@@ -17,7 +17,7 @@ import {
   type ThemeId,
   type UiMode,
 } from '../api/client';
-import { RigBotAvatar } from './RigBotAvatar';
+import { RigStudioLogo } from './RigStudioLogo';
 
 interface TopBarProps {
   activePage: PageId;
@@ -55,7 +55,7 @@ const MOBILE_TABS: Array<{ id: PageId; label: string }> = [
 ];
 
 const SETTINGS_NAV: Array<{ id: PageId; label: string; desc: string }> = [
-  { id: 'workbench', label: 'Workbench', desc: 'Chat e edição' },
+  { id: 'workbench', label: 'Workbench', desc: 'Projetos e edição' },
   { id: 'fluxos', label: 'Fluxos', desc: 'Atalhos salvos (/)' },
   { id: 'automacoes', label: 'Automações & Bots', desc: 'Telegram e MCP' },
   { id: 'agentes', label: 'Agentes & API', desc: 'Chaves, sub-agentes e QR' },
@@ -128,27 +128,27 @@ export function TopBar({
         <div className="grid grid-cols-2 gap-1.5 mb-3">
           <button
             type="button"
-            onClick={() => onChangeTheme('dark')}
-            className={`px-2 py-2 rounded-[9px] border-[1.5px] text-[11px] font-medium flex items-center gap-1.5 cursor-pointer ${
-              theme === 'dark'
-                ? 'border-accent bg-elevated text-main'
+            onClick={() => onChangeTheme('paper')}
+            className={`px-2 py-2 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 cursor-pointer ${
+              theme === 'paper'
+                ? 'border-accent bg-accent-soft text-main'
                 : 'border-subtle hover-elevated text-sec'
             }`}
           >
-            <span className="w-3 h-3 rounded-[4px] bg-[#0D0E10] border border-[#3A404A] shrink-0" />
-            <span className="truncate">Estúdio</span>
+            <span className="w-3 h-3 rounded-[4px] bg-[#F8FAFC] border border-[#CBD5E1] shrink-0" />
+            <span className="truncate">Papel Studio</span>
           </button>
           <button
             type="button"
-            onClick={() => onChangeTheme('paper')}
-            className={`px-2 py-2 rounded-[9px] border-[1.5px] text-[11px] font-medium flex items-center gap-1.5 cursor-pointer ${
-              theme === 'paper'
-                ? 'border-accent bg-elevated text-main'
+            onClick={() => onChangeTheme('dark')}
+            className={`px-2 py-2 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 cursor-pointer ${
+              theme === 'dark'
+                ? 'border-accent bg-accent-soft text-main'
                 : 'border-subtle hover-elevated text-sec'
             }`}
           >
-            <span className="w-3 h-3 rounded-[4px] bg-[#F4F3EE] border border-[#C5C2B7] shrink-0" />
-            <span className="truncate">Papel Quente</span>
+            <span className="w-3 h-3 rounded-[4px] bg-[#0B0F17] border border-[#32415B] shrink-0" />
+            <span className="truncate">Estúdio Noturno</span>
           </button>
         </div>
 
@@ -165,7 +165,7 @@ export function TopBar({
                 title={opt.label}
                 aria-label={`Acento ${opt.label}`}
                 onClick={() => onChangeAccent(opt.id)}
-                className="h-7 rounded-[7px] border-[1.5px] cursor-pointer transition-transform"
+                className="h-7 rounded-lg border-2 cursor-pointer transition-transform"
                 style={{
                   backgroundColor: opt.hex,
                   borderColor: active ? 'var(--text-primary)' : 'transparent',
@@ -184,16 +184,16 @@ export function TopBar({
 
   return (
     <>
-      <header className="h-[54px] border-b border-subtle bg-panel flex items-center justify-between px-3 sm:px-4 shrink-0 z-30">
-        {/* Left: Sidebar toggle + RigBot logo + Engine selector */}
-        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+      <header className="h-14 border-b border-subtle/80 bg-base flex items-center justify-between px-2.5 sm:px-5 gap-1.5 shrink-0 z-30">
+        {/* Left: Sidebar trigger + Logo + Engine selector */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
           {activePage === 'workbench' && (
             <>
               <button
                 type="button"
                 onClick={onToggleLeftDrawer}
-                className="lg:hidden btn-tactile !p-1.5"
-                title="Conversas e arquivos"
+                className="lg:hidden btn-tactile !p-1.5 shrink-0"
+                title="Abrir barra lateral"
                 aria-label="Abrir bibliotecas e conversas"
               >
                 <Menu size={15} />
@@ -205,7 +205,7 @@ export function TopBar({
                   className={`hidden lg:inline-flex btn-tactile !p-1.5 ${
                     !leftSidebarCollapsed ? '!border-strong !bg-elevated' : ''
                   }`}
-                  title={leftSidebarCollapsed ? 'Mostrar conversas e arquivos' : 'Recolher lateral'}
+                  title={leftSidebarCollapsed ? 'Mostrar barra lateral' : 'Recolher barra lateral'}
                   aria-label={leftSidebarCollapsed ? 'Mostrar lateral' : 'Recolher lateral'}
                 >
                   <PanelLeft size={15} />
@@ -217,19 +217,18 @@ export function TopBar({
           <button
             type="button"
             onClick={() => onSelectPage('workbench')}
-            className="flex items-center gap-2 cursor-pointer shrink-0 bg-transparent border-0 p-0 group"
+            className="inline-flex items-center cursor-pointer shrink-0 bg-transparent border-0 p-0"
+            title="RIG Studio"
           >
-            <RigBotAvatar
-              size={28}
-              mood="idle"
-              className="transition-transform group-hover:-translate-y-[1px]"
-            />
-            <span className="font-mono-tech font-bold text-sm tracking-wider text-main hidden sm:inline">
-              RIG
+            <span className="hidden sm:inline-flex">
+              <RigStudioLogo size={30} withWordmark />
+            </span>
+            <span className="inline-flex sm:hidden">
+              <RigStudioLogo size={28} />
             </span>
           </button>
 
-          <div ref={engineRef} className="relative">
+          <div ref={engineRef} className="relative shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -237,12 +236,12 @@ export function TopBar({
                 setThemeOpen(false);
                 setSettingsOpen(false);
               }}
-              className="btn-tactile !py-1.5 !px-2.5 font-medium whitespace-nowrap"
+              className="btn-tactile !py-1.5 !px-2 sm:!px-2.5 !rounded-xl font-medium whitespace-nowrap"
               aria-haspopup="menu"
               aria-expanded={engineOpen}
             >
-              <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
-              <span>
+              <span className="w-2 h-2 rounded-full bg-comp shrink-0" />
+              <span className="text-[11px] sm:text-xs font-semibold">
                 {isSimple
                   ? activeEngine === 'editor'
                     ? 'Editor'
@@ -251,7 +250,7 @@ export function TopBar({
                     ? 'Modo Editor'
                     : 'Modo Criador'}
               </span>
-              <ChevronDown size={13} className="text-sec" />
+              <ChevronDown size={12} className="text-sec" />
             </button>
 
             {engineOpen && (
@@ -260,7 +259,7 @@ export function TopBar({
                 className="rig-card absolute left-0 mt-2 w-60 p-1.5 z-50"
                 style={{ boxShadow: 'var(--shadow-popover)' }}
               >
-                <div className="text-[10px] font-mono-tech uppercase text-mut px-2 py-1">
+                <div className="text-[10px] font-mono-tech uppercase text-mut px-2.5 py-1">
                   Selecionar Motor
                 </div>
                 <button
@@ -270,14 +269,14 @@ export function TopBar({
                     onSelectEngine('editor');
                     setEngineOpen(false);
                   }}
-                  className="w-full text-left px-2.5 py-2 rounded-[8px] hover-elevated flex items-center justify-between text-xs cursor-pointer"
+                  className="w-full text-left px-2.5 py-2 rounded-xl hover-elevated flex items-center justify-between text-xs cursor-pointer bg-transparent border-0"
                 >
                   <div>
                     <div className="font-semibold text-main">Modo Editor</div>
-                    <div className="text-[11px] text-sec">Cortar vídeos, Shorts e lives</div>
+                    <div className="text-[11px] text-sec">Cortes, Shorts e Showcase 3D</div>
                   </div>
                   {activeEngine === 'editor' && (
-                    <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
+                    <span className="w-2 h-2 rounded-full bg-comp shrink-0" />
                   )}
                 </button>
                 <button
@@ -287,14 +286,14 @@ export function TopBar({
                     onSelectEngine('creator');
                     setEngineOpen(false);
                   }}
-                  className="w-full text-left px-2.5 py-2 rounded-[8px] hover-elevated flex items-center justify-between text-xs mt-0.5 cursor-pointer"
+                  className="w-full text-left px-2.5 py-2 rounded-xl hover-elevated flex items-center justify-between text-xs mt-0.5 cursor-pointer bg-transparent border-0"
                 >
                   <div>
                     <div className="font-semibold text-main">Modo Criador</div>
-                    <div className="text-[11px] text-sec">Roblox, 2D e Storytelling</div>
+                    <div className="text-[11px] text-sec">Launch 3D, Roblox e Storytelling</div>
                   </div>
                   {activeEngine === 'creator' && (
-                    <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
+                    <span className="w-2 h-2 rounded-full bg-comp shrink-0" />
                   )}
                 </button>
               </div>
@@ -302,7 +301,7 @@ export function TopBar({
           </div>
         </div>
 
-        {/* Center: Clean empty space in Simples on workbench, back pill on subpages; full tabs in Pro */}
+        {/* Center: Clean calm header in Simples; full 4 tabs in Pro */}
         {isSimple ? (
           activePage !== 'workbench' ? (
             <button
@@ -326,13 +325,13 @@ export function TopBar({
                   key={tab.id}
                   type="button"
                   onClick={() => onSelectPage(tab.id)}
-                  className={`relative h-full px-3 flex items-center text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                    active ? 'text-accent' : 'text-sec hover:text-main'
+                  className={`relative h-full px-3 flex items-center text-xs font-medium transition-colors cursor-pointer whitespace-nowrap bg-transparent border-0 ${
+                    active ? 'text-accent font-semibold' : 'text-sec hover:text-main'
                   }`}
                 >
                   {tab.label}
                   {active && (
-                    <span className="absolute bottom-0 left-2 right-2 h-[2.5px] bg-accent rounded-t-full" />
+                    <span className="absolute bottom-0 left-2.5 right-2.5 h-[2px] bg-accent rounded-t-full" />
                   )}
                 </button>
               );
@@ -340,27 +339,42 @@ export function TopBar({
           </nav>
         )}
 
-        {/* Right: Minimal controls in Simples; full controls in Pro */}
+        {/* Right: Contextual Abrir preview + 1-click Escuro/Claro + Simples|Pro + Ajustes */}
         <div className="flex items-center gap-2 shrink-0">
           {isSimple && activePage === 'workbench' && onToggleDesktopRight && (
             <button
               type="button"
               onClick={onToggleDesktopRight}
-              className={`hidden lg:inline-flex btn-tactile !py-1.5 !px-2.5 text-[11px] relative ${
+              className={`hidden lg:inline-flex btn-tactile !py-1.5 !px-3 text-xs relative ${
                 rightPanelVisible ? '!border-accent !bg-accent-soft !text-accent' : ''
               }`}
-              title={rightPanelVisible ? 'Ocultar monitor de vídeo' : 'Abrir monitor de vídeo'}
+              title={rightPanelVisible ? 'Fechar preview' : 'Abrir preview'}
             >
-              <MonitorPlay size={14} />
-              <span>Monitor</span>
-              {rightPanelHasActivity && !rightPanelVisible && (
-                <span className="w-2 h-2 rounded-full bg-accent pulse-dot ml-0.5" />
-              )}
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  rightPanelHasActivity && !rightPanelVisible
+                    ? 'bg-comp pulse-dot'
+                    : 'bg-accent'
+                }`}
+              />
+              <span>{rightPanelVisible ? 'Preview' : 'Abrir preview'}</span>
             </button>
           )}
 
+          {/* 1-click Theme Toggle directly matching RIG Studio prototype (desktop/tablet; inside Ajustes on mobile) */}
+          <button
+            type="button"
+            onClick={() => onChangeTheme(theme === 'dark' ? 'paper' : 'dark')}
+            className="hidden sm:inline-flex btn-tactile !py-1.5 !px-2.5 text-xs text-sec hover:text-main"
+            aria-label="Alternar tema claro e escuro"
+            title={theme === 'dark' ? 'Mudar para Papel Studio (claro)' : 'Mudar para Estúdio Noturno (escuro)'}
+          >
+            {theme === 'dark' ? <Sun size={14} className="text-comp" /> : <Moon size={14} className="text-accent" />}
+            <span>{theme === 'dark' ? 'Claro' : 'Escuro'}</span>
+          </button>
+
           <div
-            className="inline-flex rounded-[9px] border-[1.5px] border-subtle bg-base p-0.5 shrink-0"
+            className="inline-flex rounded-xl border border-subtle bg-elevated p-0.5 shrink-0"
             role="group"
             aria-label="Modo de interface"
             title="Alternar entre interface limpa (Simples) e controles técnicos completos (Pro)"
@@ -368,8 +382,8 @@ export function TopBar({
             <button
               type="button"
               onClick={() => onChangeUiMode('simple')}
-              className={`px-2.5 py-0.5 rounded-[6px] text-[11px] font-semibold cursor-pointer transition-colors ${
-                isSimple ? 'bg-accent text-white' : 'text-sec hover:text-main'
+              className={`px-2 sm:px-2.5 py-1 rounded-[9px] text-[10px] sm:text-[11px] font-semibold cursor-pointer transition-colors border-0 ${
+                isSimple ? 'bg-accent text-white' : 'bg-transparent text-sec hover:text-main'
               }`}
             >
               Simples
@@ -377,10 +391,10 @@ export function TopBar({
             <button
               type="button"
               onClick={() => onChangeUiMode('pro')}
-              className={`px-2.5 py-0.5 rounded-[6px] text-[11px] font-mono-tech font-medium cursor-pointer transition-colors ${
+              className={`px-2 sm:px-2.5 py-1 rounded-[9px] text-[10px] sm:text-[11px] font-mono-tech font-medium cursor-pointer transition-colors border-0 ${
                 !isSimple
-                  ? 'bg-elevated text-main border border-subtle'
-                  : 'text-sec hover:text-main'
+                  ? 'bg-panel text-main studio-card'
+                  : 'bg-transparent text-sec hover:text-main'
               }`}
             >
               Pro
@@ -388,18 +402,18 @@ export function TopBar({
           </div>
 
           {isSimple ? (
-            <div ref={settingsRef} className="relative">
+            <div ref={settingsRef} className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   setSettingsOpen((prev) => !prev);
                   setEngineOpen(false);
                 }}
-                className={`btn-tactile !py-1.5 !px-2.5 text-[11px] ${
+                className={`btn-tactile !py-1.5 !px-1.5 sm:!px-2.5 text-xs ${
                   settingsOpen ? '!border-accent !text-accent' : ''
                 }`}
                 aria-label="Ajustes e menu"
-                title="Menu, páginas, tema e chaves"
+                title="Menu, páginas, cores e chaves"
               >
                 <Settings size={14} />
                 <span className="hidden sm:inline">Ajustes</span>
@@ -435,10 +449,10 @@ export function TopBar({
                             onSelectPage(item.id);
                             setSettingsOpen(false);
                           }}
-                          className={`w-full text-left px-2.5 py-2 rounded-[8px] flex items-center justify-between text-xs cursor-pointer transition-colors ${
+                          className={`w-full text-left px-2.5 py-2 rounded-xl flex items-center justify-between text-xs cursor-pointer transition-colors border-0 ${
                             active
                               ? 'bg-accent-soft text-accent font-semibold'
-                              : 'hover-elevated text-main'
+                              : 'bg-transparent hover-elevated text-main'
                           }`}
                         >
                           <span>{item.label}</span>
@@ -465,7 +479,7 @@ export function TopBar({
                   title="Aparência e Cores"
                   aria-label="Aparência e cores"
                 >
-                  <Sun size={14} />
+                  <Settings size={14} />
                 </button>
 
                 {themeOpen && (
@@ -481,7 +495,7 @@ export function TopBar({
               <button
                 type="button"
                 onClick={() => onSelectPage('agentes')}
-                className="hidden sm:inline-flex btn-tactile !py-1.5 !px-2 font-mono-tech text-[11px]"
+                className="hidden sm:inline-flex btn-tactile !py-1.5 !px-2.5 font-mono-tech text-[11px]"
                 title="Chaves BYOA e configurações do motor"
               >
                 API
@@ -490,7 +504,7 @@ export function TopBar({
               <button
                 type="button"
                 onClick={() => onSelectPage('agentes')}
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[9px] border-[1.5px] border-subtle bg-elevated hover-elevated text-[11px] font-mono-tech text-sec cursor-pointer"
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-subtle bg-panel hover-elevated text-[11px] font-mono-tech text-sec cursor-pointer studio-card"
                 title={apiOnline ? 'Motor Local Online' : 'Sem conexão com a API'}
               >
                 <span
@@ -509,19 +523,19 @@ export function TopBar({
               type="button"
               onClick={onToggleRightDrawer}
               className="lg:hidden btn-tactile !p-1.5 relative"
-              title="Monitor de vídeo"
+              title="Abrir preview"
               aria-label="Abrir preferências e preview"
             >
               <PanelRight size={15} />
               {rightPanelHasActivity && (
-                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-accent" />
+                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-comp" />
               )}
             </button>
           )}
         </div>
       </header>
 
-      {/* Mobile Navigation Strip — shown in Pro mode (in Simples, Ajustes menu keeps screen spacious) */}
+      {/* Mobile Navigation Strip — Pro mode */}
       {!isSimple && (
         <nav
           className="md:hidden border-b border-subtle bg-panel flex items-center justify-around px-1 py-1 shrink-0 z-20"
@@ -534,8 +548,8 @@ export function TopBar({
                 key={tab.id}
                 type="button"
                 onClick={() => onSelectPage(tab.id)}
-                className={`px-2.5 py-1 rounded-[7px] text-[11px] font-medium cursor-pointer ${
-                  active ? 'bg-accent-soft text-accent' : 'text-sec'
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer border-0 ${
+                  active ? 'bg-accent-soft text-accent' : 'bg-transparent text-sec'
                 }`}
               >
                 {tab.label}

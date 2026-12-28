@@ -33,10 +33,11 @@ export function MobileDrawer({
   compact = false,
   children,
 }: MobileDrawerProps) {
-  const leftWidth = compact ? 'w-64 lg:w-60' : 'w-72 lg:w-64 xl:w-72';
+  const leftWidth = compact ? 'w-[268px]' : 'w-72 lg:w-[268px] xl:w-[280px]';
   const rightWidth = compact
-    ? 'w-80 max-w-[92vw] lg:w-[340px] xl:w-[376px]'
-    : 'w-80 max-w-[92vw] lg:w-80 xl:w-[380px] 2xl:w-[410px]';
+    ? 'w-full sm:w-[392px] xl:w-[432px] max-w-[100vw]'
+    : 'w-80 max-w-[92vw] lg:w-[348px] xl:w-[400px] 2xl:w-[432px]';
+  const bgClass = side === 'left' ? 'bg-sidebar' : 'bg-panel';
 
   const positionClasses =
     side === 'left'
@@ -47,7 +48,7 @@ export function MobileDrawer({
 
   return (
     <aside
-      className={`fixed lg:static inset-y-0 border-subtle bg-panel flex flex-col shrink-0 z-40 lg:z-auto transform transition-transform duration-200 ${positionClasses} ${desktopVisibility}`}
+      className={`fixed lg:static inset-y-0 border-subtle ${bgClass} flex flex-col shrink-0 z-40 lg:z-auto transform transition-transform duration-200 ease-out ${positionClasses} ${desktopVisibility}`}
     >
       {children}
     </aside>

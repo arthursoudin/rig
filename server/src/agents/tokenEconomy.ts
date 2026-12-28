@@ -123,6 +123,12 @@ export function selectToolsForTurn(
     ) {
       return false;
     }
+    if (
+      tool.name === 'render_3d_ui_showcase' &&
+      !/(3d|motion|showcase|apresenta|lan[çc]amento|produto|tela|clic|cursor|orbit|tilt|demo)/i.test(lower)
+    ) {
+      return false;
+    }
 
     return true;
   });
@@ -142,6 +148,8 @@ export function buildStaticSystemPrompt(): string {
     '- Nunca faça várias rodadas de perguntas. Envie no máximo 1 checklist curto de 4 linhas (1. Corte, 2. Legenda + tamanho P/M/G, 3. Efeitos/cor, 4. Formato) e salve tudo de uma vez com save_preferences + remember_memory.',
     'SKILLS SOB DEMANDA:',
     '- Ao estudar um vídeo (learn_video_style), salve primeiro o hábito leve na memória; só chame forge_skill quando o usuário pedir/chamar a skill.',
+    'MOTION 3D & SHOWCASE DE PRODUTO:',
+    '- Para demos de tela, lançamentos e vídeos de apresentação, use render_3d_ui_showcase ou propose_edit_plan com showcase3d=true e cameraMove em (tilt_3d | orbit_3d | zoom_click), studioTheme (light | dark) e uiClicks ({timeSec,x,y,zoom}).',
     'VISÃO MULTIMODAL:',
     '- Quando receber uma grade de frames com timecodes (MM:SS) ou vídeo proxy, use o que você vê (enquadramento, expressões, texto em tela, cenário) para escolher cortes exatos e B-roll.',
     'REGRAS DE ECONOMIA E FLUXO:',
