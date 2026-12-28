@@ -443,6 +443,60 @@ export interface LearnedStyleBlueprint {
   materializedSkillHandle?: string;
 }
 
+export interface QuotaLimitsSetting {
+  window5hTokens: number;
+  weeklyTokens: number;
+  planLabel: string;
+}
+
+export interface QuotaWindowStats {
+  windowHours: number;
+  usedTokens: number;
+  limitTokens: number;
+  percentUsed: number;
+  cachedTokens: number;
+  cacheHitPct: number;
+  llmCalls: number;
+  zeroTokenTurns: number;
+  resetsInMinutes: number | null;
+}
+
+export interface SystemTelemetryResponse {
+  ok: boolean;
+  timestamp: string;
+  quota: {
+    planLabel: string;
+    window5h: QuotaWindowStats;
+    weekly: QuotaWindowStats;
+    trackedLocally: true;
+  };
+  pc: {
+    ram: {
+      totalBytes: number;
+      usedBytes: number;
+      freeBytes: number;
+      usedPct: number;
+      rigProcessRssBytes: number;
+    };
+    storage: {
+      diskTotalBytes: number | null;
+      diskFreeBytes: number | null;
+      diskUsedBytes: number | null;
+      diskUsedPct: number | null;
+      rigBytes: number;
+      uploadsBytes: number;
+      clipsBytes: number;
+      exportsBytes: number;
+      tempBytes: number;
+    };
+    cpu: {
+      cores: number;
+      load1m: number;
+      status: 'folgado' | 'moderado' | 'alto';
+    };
+  };
+}
+
 export interface RigSettings {
   theme: ThemeId;
   accent: AccentId;
@@ -451,6 +505,7 @@ export interface RigSettings {
   token_economy: TokenEconomyMode;
   render_quality: RenderQualityPreset;
   ui_mode: UiMode;
+  quota_limits?: QuotaLimitsSetting;
   byoa_providers: {
     anthropic: ByoaProviderSetting;
     gemini: ByoaProviderSetting;

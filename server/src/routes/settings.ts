@@ -43,6 +43,13 @@ const patchSettingsSchema = z.object({
   token_economy: z.enum(TOKEN_ECONOMY_MODES).optional(),
   render_quality: z.enum(RENDER_QUALITY_PRESETS).optional(),
   ui_mode: z.enum(UI_MODES).optional(),
+  quota_limits: z
+    .object({
+      window5hTokens: z.number().finite().min(10_000).max(50_000_000).optional(),
+      weeklyTokens: z.number().finite().min(50_000).max(500_000_000).optional(),
+      planLabel: z.string().trim().min(1).max(40).optional(),
+    })
+    .optional(),
   byoa_providers: z
     .object({
       anthropic: providerPatchSchema,
@@ -120,6 +127,14 @@ export function createSettingsRouter(deps: RouteDeps): Router {
         token_economy: parsed.token_economy ?? current.token_economy,
         render_quality: parsed.render_quality ?? current.render_quality,
         ui_mode: parsed.ui_mode ?? current.ui_mode,
+        quota_limits: {
+          window5hTokens:
+            parsed.quota_limits?.window5hTokens ?? current.quota_limits?.window5hTokens ?? 250_000,
+          weeklyTokens:
+            parsed.quota_limits?.weeklyTokens ?? current.quota_limits?.weeklyTokens ?? 2_500_000,
+          planLabel:
+            parsed.quota_limits?.planLabel ?? current.quota_limits?.planLabel ?? 'Padrão',
+        },
         byoa_providers: {
           anthropic: {
             ...current.byoa_providers.anthropic,

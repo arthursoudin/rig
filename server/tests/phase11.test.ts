@@ -224,4 +224,154 @@ describe('Phase 11 — RIG Studio 3D UI Showcase Motion Engine & Skills', () => 
       'render_3d_ui_showcase should be included on 3D/showcase intent'
     );
   });
+
+  it('reports real 5h/weekly quota usage, host RAM/disk/CPU telemetry, quota_limits updates, and safe temp cleanup', async () => {
+    const convRes = await fetch(`${baseUrl}/api/conversations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ engine: 'editor', title: 'Sessão Telemetria' }),
+    });
+    assert.equal(convRes.status, 201);
+    const conv = (await convRes.json()) as { id: string };
+
+    const recentTs = new Date(Date.now() - 30 * 60_000).toISOString();
+    const olderWeekTs = new Date(Date.now() - 2 * 24 * 3_600_000).toISOString();
+
+    db.prepare(
+      `INSERT INTO messages (id, conversation_id, role, content, tasks_json, plan_json, plan_status, usage_json, created_at)
+       VALUES (?, ?, 'agent', 'Resposta recente', NULL, NULL, NULL, ?, ?)`
+    ).run(
+      'msg-tel-5h',
+      conv.id,
+      JSON.stringify({
+        inputTokens: 40_000,
+        outputTokens: 10_000,
+        cachedTokens: 20_000,
+        totalTokens: 50_000,
+        llmCalls: 2,
+        durationMs: 900,
+        estimated: false,
+        zeroTokenFastPath: false,
+      }),
+      recentTs
+    );
+
+    db.prepare(
+      `INSERT INTO messages (id, conversation_id, role, content, tasks_json, plan_json, plan_status, usage_json, created_at)
+       VALUES (?, ?, 'agent', 'Resposta 2d atrás', NULL, NULL, NULL, ?, ?)`
+    ).run(
+      'msg-tel-week',
+      conv.id,
+      JSON.stringify({
+        inputTokens: 20_000,
+        outputTokens: 5_000,
+        cachedTokens: 0,
+        totalTokens: 25_000,
+        llmCalls: 1,
+        durationMs: 600,
+        estimated: false,
+        zeroTokenFastPath: false,
+      }),
+      olderWeekTs
+    );
+
+    db.prepare(
+      `INSERT INTO messages (id, conversation_id, role, content, tasks_json, plan_json, plan_status, usage_json, created_at)
+       VALUES (?, ?, 'agent', 'Fast path local', NULL, NULL, NULL, ?, ?)`
+    ).run(
+      'msg-tel-zero',
+      conv.id,
+      JSON.stringify({
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedTokens: 0,
+        totalTokens: 0,
+        llmCalls: 0,
+        durationMs: 25,
+        estimated: false,
+        zeroTokenFastPath: true,
+      }),
+      recentTs
+    );
+
+    const telRes1 = await fetch(`${baseUrl}/api/system/telemetry`);
+    assert.equal(telRes1.status, 200);
+    const tel1 = (await telRes1.json()) as {
+      ok: boolean;
+      quota: {
+        planLabel: string;
+        trackedLocally: boolean;
+        window5h: {
+          usedTokens: number;
+          limitTokens: number;
+          percentUsed: number;
+          llmCalls: number;
+          zeroTokenTurns: number;
+          resetsInMinutes: number | null;
+        };
+        weekly: {
+          usedTokens: number;
+          limitTokens: number;
+          percentUsed: number;
+          zeroTokenTurns: number;
+          resetsInMinutes: number | null;
+        };
+      };
+      pc: {
+        ram: { totalBytes: number; usedBytes: number; freeBytes: number; usedPct: number };
+        storage: { diskTotalBytes: number | null; tempBytes: number };
+        cpu: { cores: number; status: string };
+      };
+    };
+
+    assert.equal(tel1.ok, true);
+    assert.equal(tel1.quota.trackedLocally, true);
+    assert.equal(tel1.quota.window5h.usedTokens, 50_000);
+    assert.equal(tel1.quota.window5h.limitTokens, 250_000);
+    assert.equal(tel1.quota.window5h.percentUsed, 20);
+    assert.equal(tel1.quota.window5h.llmCalls, 2);
+    assert.equal(tel1.quota.window5h.zeroTokenTurns, 1);
+    assert.ok(tel1.quota.window5h.resetsInMinutes !== null && tel1.quota.window5h.resetsInMinutes > 0);
+    assert.equal(tel1.quota.weekly.usedTokens, 75_000);
+    assert.equal(tel1.quota.weekly.percentUsed, 3);
+    assert.ok(tel1.pc.ram.totalBytes > 0);
+    assert.ok(tel1.pc.ram.usedBytes >= 0 && tel1.pc.ram.freeBytes >= 0);
+    assert.ok(tel1.pc.cpu.cores >= 1);
+    assert.ok(['folgado', 'moderado', 'alto'].includes(tel1.pc.cpu.status));
+
+    // Patch quota_limits to Leve (100k / 1M) and confirm percentUsed updates dynamically
+    const patchRes = await fetch(`${baseUrl}/api/settings`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        quota_limits: { window5hTokens: 100_000, weeklyTokens: 1_000_000, planLabel: 'Leve' },
+      }),
+    });
+    assert.equal(patchRes.status, 200);
+
+    const tel2 = (await (await fetch(`${baseUrl}/api/system/telemetry`)).json()) as typeof tel1;
+    assert.equal(tel2.quota.planLabel, 'Leve');
+    assert.equal(tel2.quota.window5h.percentUsed, 50);
+    assert.equal(tel2.quota.weekly.percentUsed, 7.5);
+
+    // Seed a temp asset file and verify clean-temp deletes only temp assets
+    const tempFile = path.join(storageDir, 'assets', 'live-test-frame.jpg');
+    fs.mkdirSync(path.dirname(tempFile), { recursive: true });
+    fs.writeFileSync(tempFile, Buffer.alloc(4096, 1));
+
+    const cleanRes = await fetch(`${baseUrl}/api/system/storage/clean-temp`, {
+      method: 'POST',
+    });
+    assert.equal(cleanRes.status, 200);
+    const cleanBody = (await cleanRes.json()) as {
+      ok: boolean;
+      freedBytes: number;
+      removedCount: number;
+    };
+    assert.equal(cleanBody.ok, true);
+    assert.ok(cleanBody.removedCount >= 1);
+    assert.ok(cleanBody.freedBytes >= 4096);
+    assert.equal(fs.existsSync(tempFile), false, 'temp asset should be removed');
+    assert.equal(fs.existsSync(uiCardPath), true, 'uploaded user file must stay untouched');
+  });
 });

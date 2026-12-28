@@ -360,6 +360,60 @@ export interface McpConfigResponse {
   stdioSnippet: string;
 }
 
+export interface QuotaLimitsSetting {
+  window5hTokens: number;
+  weeklyTokens: number;
+  planLabel: string;
+}
+
+export interface QuotaWindowStats {
+  windowHours: number;
+  usedTokens: number;
+  limitTokens: number;
+  percentUsed: number;
+  cachedTokens: number;
+  cacheHitPct: number;
+  llmCalls: number;
+  zeroTokenTurns: number;
+  resetsInMinutes: number | null;
+}
+
+export interface SystemTelemetryResponse {
+  ok: boolean;
+  timestamp: string;
+  quota: {
+    planLabel: string;
+    window5h: QuotaWindowStats;
+    weekly: QuotaWindowStats;
+    trackedLocally: true;
+  };
+  pc: {
+    ram: {
+      totalBytes: number;
+      usedBytes: number;
+      freeBytes: number;
+      usedPct: number;
+      rigProcessRssBytes: number;
+    };
+    storage: {
+      diskTotalBytes: number | null;
+      diskFreeBytes: number | null;
+      diskUsedBytes: number | null;
+      diskUsedPct: number | null;
+      rigBytes: number;
+      uploadsBytes: number;
+      clipsBytes: number;
+      exportsBytes: number;
+      tempBytes: number;
+    };
+    cpu: {
+      cores: number;
+      load1m: number;
+      status: 'folgado' | 'moderado' | 'alto';
+    };
+  };
+}
+
 export interface RigSettings {
   theme: ThemeId;
   accent: AccentId;
@@ -368,6 +422,7 @@ export interface RigSettings {
   token_economy: TokenEconomyMode;
   render_quality: RenderQualityPreset;
   ui_mode: UiMode;
+  quota_limits?: QuotaLimitsSetting;
   byoa_providers: {
     anthropic: ByoaProviderSetting;
     gemini: ByoaProviderSetting;
@@ -388,6 +443,7 @@ export interface SettingsPatch {
   token_economy?: TokenEconomyMode;
   render_quality?: RenderQualityPreset;
   ui_mode?: UiMode;
+  quota_limits?: Partial<QuotaLimitsSetting>;
   byoa_providers?: {
     anthropic?: Partial<ByoaProviderSetting>;
     gemini?: Partial<ByoaProviderSetting>;
@@ -588,6 +644,12 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const rigApi = {
   health: () => requestJson<HealthResponse>('/api/health'),
   systemStatus: () => requestJson<SystemStatusResponse>('/api/system/status'),
+  systemTelemetry: () => requestJson<SystemTelemetryResponse>('/api/system/telemetry'),
+  cleanTempStorage: () =>
+    requestJson<{ ok: boolean; freedBytes: number; removedCount: number }>(
+      '/api/system/storage/clean-temp',
+      { method: 'POST' }
+    ),
 
   getSettings: () => requestJson<RigSettings>('/api/settings'),
   patchSettings: (patch: SettingsPatch) =>

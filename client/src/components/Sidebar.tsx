@@ -23,9 +23,12 @@ import {
   type EngineId,
   type EngineMeta,
   type LibraryItem,
+  type QuotaLimitsSetting,
+  type SystemTelemetryResponse,
   type UiMode,
 } from '../api/client';
 import { RigStudioLogo } from './RigStudioLogo';
+import { SystemTelemetryDock } from './SystemTelemetryDock';
 
 export interface CategoryBucket {
   items: LibraryItem[];
@@ -39,6 +42,9 @@ interface SidebarProps {
   libraryBuckets: Record<string, CategoryBucket>;
   libraryTotal?: number;
   queueTotal?: number;
+  telemetry?: SystemTelemetryResponse | null;
+  onUpdateQuotaPreset?: (preset: QuotaLimitsSetting) => Promise<void>;
+  onCleanTemp?: () => Promise<void>;
   conversations: Conversation[];
   activeConversationId: string | null;
   onResetHome?: () => void;
@@ -67,6 +73,9 @@ export function Sidebar({
   libraryBuckets,
   libraryTotal,
   queueTotal = 0,
+  telemetry = null,
+  onUpdateQuotaPreset,
+  onCleanTemp,
   conversations,
   activeConversationId,
   onResetHome,
@@ -366,42 +375,50 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Footer matching RIG Studio prototype */}
-      <div className="p-3 border-t border-subtle space-y-1 shrink-0">
-        <button
-          type="button"
-          onClick={() => {
-            onOpenLibraryModal(defaultLibCat);
-            onCloseMobile();
-          }}
-          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium text-sec hover:text-main hover-elevated transition-colors cursor-pointer bg-transparent border-0"
-        >
-          <span className="flex items-center gap-2.5">
-            <LayoutGrid size={15} className="shrink-0" />
-            <span>Estilos &amp; Biblioteca</span>
-          </span>
-          <span className="font-mono-tech text-[11px] text-mut">
-            {computedLibTotal}
-          </span>
-        </button>
+      {/* Footer matching RIG Studio prototype + expandable telemetry dock */}
+      <div className="p-3 border-t border-subtle space-y-2 shrink-0">
+        <SystemTelemetryDock
+          telemetry={telemetry}
+          onUpdateQuotaPreset={onUpdateQuotaPreset}
+          onCleanTemp={onCleanTemp}
+        />
 
-        <button
-          type="button"
-          onClick={() => {
-            if (onOpenQueue) onOpenQueue();
-            else onOpenSettings();
-            onCloseMobile();
-          }}
-          className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium text-sec hover:text-main hover-elevated transition-colors cursor-pointer bg-transparent border-0"
-        >
-          <span className="flex items-center gap-2.5">
-            <Download size={15} className="shrink-0" />
-            <span>Fila de Exportação</span>
-          </span>
-          <span className="font-mono-tech px-2 py-0.5 rounded-full text-[11px] font-medium bg-elevated text-main border border-subtle">
-            {queueTotal}
-          </span>
-        </button>
+        <div className="pt-1 border-t border-subtle/60 space-y-1">
+          <button
+            type="button"
+            onClick={() => {
+              onOpenLibraryModal(defaultLibCat);
+              onCloseMobile();
+            }}
+            className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium text-sec hover:text-main hover-elevated transition-colors cursor-pointer bg-transparent border-0"
+          >
+            <span className="flex items-center gap-2.5">
+              <LayoutGrid size={15} className="shrink-0" />
+              <span>Estilos &amp; Biblioteca</span>
+            </span>
+            <span className="font-mono-tech text-[11px] text-mut">
+              {computedLibTotal}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenQueue) onOpenQueue();
+              else onOpenSettings();
+              onCloseMobile();
+            }}
+            className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium text-sec hover:text-main hover-elevated transition-colors cursor-pointer bg-transparent border-0"
+          >
+            <span className="flex items-center gap-2.5">
+              <Download size={15} className="shrink-0" />
+              <span>Fila de Exportação</span>
+            </span>
+            <span className="font-mono-tech px-2 py-0.5 rounded-full text-[11px] font-medium bg-elevated text-main border border-subtle">
+              {queueTotal}
+            </span>
+          </button>
+        </div>
       </div>
     </div>
   );

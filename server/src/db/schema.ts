@@ -167,6 +167,11 @@ export const DEFAULT_SETTINGS: RigSettings = {
   token_economy: 'balanced',
   render_quality: 'standard',
   ui_mode: 'simple',
+  quota_limits: {
+    window5hTokens: 250_000,
+    weeklyTokens: 2_500_000,
+    planLabel: 'Padrão',
+  },
   byoa_providers: {
     anthropic: {
       enabled: false,

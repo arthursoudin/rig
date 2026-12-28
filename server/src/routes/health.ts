@@ -1,12 +1,22 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { Router } from 'express';
 import QRCode from 'qrcode';
-import { ENGINE_CONFIG } from '../types.js';
-import type { RouteDeps } from './context.js';
+import { readRawSettings } from '../services/settingsStore.js';
+import {
+  ENGINE_CONFIG,
+  type MessageUsage,
+  type QuotaWindowStats,
+  type SystemTelemetryResponse,
+} from '../types.js';
+import { safeJsonParse, type RouteDeps } from './context.js';
 
 const execFileAsync = promisify(execFile);
+
+const TEMP_ASSET_RE = /^(live-|tmp-|contact-sheet-|proxy-)/i;
 
 interface BinaryStatus {
   available: boolean;
@@ -44,6 +54,137 @@ function getAllowedLocalUrls(port: number): { lanIps: string[]; lanUrls: string[
   const lanUrls = lanIps.map((ip) => `http://${ip}:${port}`);
   const allowed = [...lanUrls, `http://localhost:${port}`, `http://127.0.0.1:${port}`];
   return { lanIps, lanUrls, allowed };
+}
+
+function readHostRamBytes(): { totalBytes: number; freeBytes: number; usedBytes: number; usedPct: number } {
+  const totalBytes = os.totalmem();
+  let freeBytes = os.freemem();
+
+  if (process.platform === 'linux') {
+    try {
+      const meminfo = fs.readFileSync('/proc/meminfo', 'utf-8');
+      const match = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo);
+      if (match) {
+        freeBytes = Number(match[1]) * 1024;
+      }
+    } catch {
+      // Fallback to os.freemem()
+    }
+  }
+
+  freeBytes = Math.max(0, Math.min(totalBytes, freeBytes));
+  const usedBytes = Math.max(0, totalBytes - freeBytes);
+  const usedPct = totalBytes > 0 ? Number(((usedBytes / totalBytes) * 100).toFixed(1)) : 0;
+  return { totalBytes, freeBytes, usedBytes, usedPct };
+}
+
+function getDirSize(dirPath: string, maxDepth = 3): number {
+  let total = 0;
+  const walk = (cur: string, depth: number) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(cur, entry.name);
+      if (entry.isDirectory()) {
+        if (depth < maxDepth) walk(full, depth + 1);
+      } else if (entry.isFile()) {
+        try {
+          total += fs.statSync(full).size;
+        } catch {
+          // Ignore raced file deletion
+        }
+      }
+    }
+  };
+  walk(dirPath, 0);
+  return total;
+}
+
+function getTempAssetsSize(assetsDir: string): number {
+  let total = 0;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(assetsDir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const entry of entries) {
+    if (!TEMP_ASSET_RE.test(entry.name)) continue;
+    const full = path.join(assetsDir, entry.name);
+    if (entry.isDirectory()) {
+      total += getDirSize(full, 3);
+    } else if (entry.isFile()) {
+      try {
+        total += fs.statSync(full).size;
+      } catch {
+        // Ignore
+      }
+    }
+  }
+  return total;
+}
+
+function aggregateQuotaWindow(
+  rows: Array<{ usage: MessageUsage; tsMs: number }>,
+  nowMs: number,
+  windowHours: number,
+  limitTokens: number
+): QuotaWindowStats {
+  const windowMs = windowHours * 3_600_000;
+  const cutoffMs = nowMs - windowMs;
+
+  let usedTokens = 0;
+  let cachedTokens = 0;
+  let inputTokens = 0;
+  let llmCalls = 0;
+  let zeroTokenTurns = 0;
+  let oldestActiveMs: number | null = null;
+
+  for (const row of rows) {
+    if (row.tsMs < cutoffMs) continue;
+    const total = Math.max(0, Number(row.usage.totalTokens) || 0);
+    const cached = Math.max(0, Number(row.usage.cachedTokens) || 0);
+    const input = Math.max(0, Number(row.usage.inputTokens) || 0);
+    const calls = Math.max(0, Number(row.usage.llmCalls) || 0);
+
+    usedTokens += total;
+    cachedTokens += cached;
+    inputTokens += input;
+    llmCalls += calls;
+
+    if (row.usage.zeroTokenFastPath === true || (total === 0 && calls === 0)) {
+      zeroTokenTurns += 1;
+    }
+    if ((total > 0 || calls > 0) && (oldestActiveMs === null || row.tsMs < oldestActiveMs)) {
+      oldestActiveMs = row.tsMs;
+    }
+  }
+
+  const cacheDenom = inputTokens >= cachedTokens ? inputTokens : inputTokens + cachedTokens;
+  const cacheHitPct =
+    cacheDenom > 0 ? Math.min(100, Math.round((cachedTokens / cacheDenom) * 100)) : 0;
+  const percentUsed =
+    limitTokens > 0 ? Math.min(100, Number(((usedTokens / limitTokens) * 100).toFixed(1))) : 0;
+  const resetsInMinutes =
+    oldestActiveMs !== null && (usedTokens > 0 || llmCalls > 0)
+      ? Math.max(1, Math.ceil((oldestActiveMs + windowMs - nowMs) / 60_000))
+      : null;
+
+  return {
+    windowHours,
+    usedTokens,
+    limitTokens,
+    percentUsed,
+    cachedTokens,
+    cacheHitPct,
+    llmCalls,
+    zeroTokenTurns,
+    resetsInMinutes,
+  };
 }
 
 export function createHealthRouter(deps: RouteDeps): Router {
@@ -120,6 +261,143 @@ export function createHealthRouter(deps: RouteDeps): Router {
         counts,
         engines: ENGINE_CONFIG,
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/system/telemetry', (_req, res, next) => {
+    try {
+      const nowMs = Date.now();
+      const weekAgoIso = new Date(nowMs - 7 * 24 * 3_600_000).toISOString();
+      const settings = readRawSettings(deps.db);
+      const limits = settings.quota_limits ?? {
+        window5hTokens: 250_000,
+        weeklyTokens: 2_500_000,
+        planLabel: 'Padrão',
+      };
+
+      const rawRows = deps.db
+        .prepare(
+          `SELECT usage_json, created_at FROM messages
+           WHERE usage_json IS NOT NULL AND created_at >= ?
+           ORDER BY created_at ASC`
+        )
+        .all(weekAgoIso) as Array<{ usage_json: string; created_at: string }>;
+
+      const parsedRows: Array<{ usage: MessageUsage; tsMs: number }> = [];
+      for (const row of rawRows) {
+        const usage = safeJsonParse<MessageUsage | null>(row.usage_json, null);
+        const tsMs = Date.parse(row.created_at);
+        if (!usage || !Number.isFinite(tsMs)) continue;
+        parsedRows.push({ usage, tsMs });
+      }
+
+      const window5h = aggregateQuotaWindow(parsedRows, nowMs, 5, limits.window5hTokens);
+      const weekly = aggregateQuotaWindow(parsedRows, nowMs, 168, limits.weeklyTokens);
+
+      const ramHost = readHostRamBytes();
+      const rigProcessRssBytes = process.memoryUsage().rss;
+
+      const uploadsBytes = getDirSize(path.join(deps.storageDir, 'uploads'), 3);
+      const clipsBytes = getDirSize(path.join(deps.storageDir, 'clips'), 3);
+      const exportsBytes = getDirSize(path.join(deps.storageDir, 'exports'), 3);
+      const assetsDir = path.join(deps.storageDir, 'assets');
+      const tempBytes = getTempAssetsSize(assetsDir);
+      const rigBytes = getDirSize(deps.storageDir, 3);
+
+      let diskTotalBytes: number | null = null;
+      let diskFreeBytes: number | null = null;
+      let diskUsedBytes: number | null = null;
+      let diskUsedPct: number | null = null;
+      try {
+        const fsStats = fs.statfsSync(deps.storageDir);
+        const total = Number(fsStats.blocks) * Number(fsStats.bsize);
+        const free = Number(fsStats.bavail) * Number(fsStats.bsize);
+        if (total > 0 && Number.isFinite(total) && Number.isFinite(free)) {
+          diskTotalBytes = total;
+          diskFreeBytes = Math.max(0, Math.min(total, free));
+          diskUsedBytes = Math.max(0, total - diskFreeBytes);
+          diskUsedPct = Number(((diskUsedBytes / total) * 100).toFixed(1));
+        }
+      } catch {
+        // Leave null if filesystem stats unavailable
+      }
+
+      const cores = Math.max(1, os.cpus().length || 1);
+      const load1m = Number((os.loadavg()[0] || 0).toFixed(2));
+      const loadPerCore = load1m / cores;
+      const cpuStatus: 'folgado' | 'moderado' | 'alto' =
+        loadPerCore < 0.65 ? 'folgado' : loadPerCore < 1.15 ? 'moderado' : 'alto';
+
+      const payload: SystemTelemetryResponse = {
+        ok: true,
+        timestamp: new Date(nowMs).toISOString(),
+        quota: {
+          planLabel: limits.planLabel,
+          window5h,
+          weekly,
+          trackedLocally: true,
+        },
+        pc: {
+          ram: {
+            ...ramHost,
+            rigProcessRssBytes,
+          },
+          storage: {
+            diskTotalBytes,
+            diskFreeBytes,
+            diskUsedBytes,
+            diskUsedPct,
+            rigBytes,
+            uploadsBytes,
+            clipsBytes,
+            exportsBytes,
+            tempBytes,
+          },
+          cpu: {
+            cores,
+            load1m,
+            status: cpuStatus,
+          },
+        },
+      };
+
+      res.json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/system/storage/clean-temp', (_req, res, next) => {
+    try {
+      const assetsDir = path.join(deps.storageDir, 'assets');
+      let freedBytes = 0;
+      let removedCount = 0;
+
+      if (fs.existsSync(assetsDir)) {
+        const entries = fs.readdirSync(assetsDir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (!TEMP_ASSET_RE.test(entry.name)) continue;
+          const full = path.join(assetsDir, entry.name);
+          const resolved = path.resolve(full);
+          if (!resolved.startsWith(path.resolve(assetsDir) + path.sep)) continue;
+          const size = entry.isDirectory()
+            ? getDirSize(resolved, 3)
+            : (() => {
+                try {
+                  return fs.statSync(resolved).size;
+                } catch {
+                  return 0;
+                }
+              })();
+          fs.rmSync(resolved, { recursive: true, force: true });
+          freedBytes += size;
+          removedCount += 1;
+        }
+      }
+
+      res.json({ ok: true, freedBytes, removedCount });
     } catch (err) {
       next(err);
     }

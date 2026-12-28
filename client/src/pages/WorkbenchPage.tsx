@@ -21,7 +21,9 @@ import {
   type Preference,
   type PreviewMedia,
   type QueueSummary,
+  type QuotaLimitsSetting,
   type RenderJob,
+  type SystemTelemetryResponse,
   type TokenEconomyMode,
   type UiMode,
   type Workflow,
@@ -43,6 +45,9 @@ interface WorkbenchPageProps {
   refreshTick: number;
   agentStream: AgentStreamPayload | null;
   liveRender: LiveRenderPayload | null;
+  telemetry?: SystemTelemetryResponse | null;
+  onUpdateQuotaPreset?: (preset: QuotaLimitsSetting) => Promise<void>;
+  onCleanTemp?: () => Promise<void>;
   leftDrawerOpen: boolean;
   rightDrawerOpen: boolean;
   leftSidebarCollapsed?: boolean;
@@ -76,6 +81,9 @@ export function WorkbenchPage({
   refreshTick,
   agentStream,
   liveRender,
+  telemetry = null,
+  onUpdateQuotaPreset,
+  onCleanTemp,
   leftDrawerOpen,
   rightDrawerOpen,
   leftSidebarCollapsed = false,
@@ -1004,6 +1012,9 @@ export function WorkbenchPage({
           libraryBuckets={libraryBuckets}
           libraryTotal={allEngineLibrary.length}
           queueTotal={queueSummary.total}
+          telemetry={telemetry}
+          onUpdateQuotaPreset={onUpdateQuotaPreset}
+          onCleanTemp={onCleanTemp}
           conversations={conversations}
           activeConversationId={activeConversationId}
           onResetHome={() => {

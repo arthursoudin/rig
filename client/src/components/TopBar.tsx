@@ -14,10 +14,12 @@ import {
   type AccentId,
   type EngineId,
   type PageId,
+  type SystemTelemetryResponse,
   type ThemeId,
   type UiMode,
 } from '../api/client';
 import { RigStudioLogo } from './RigStudioLogo';
+import { TopBarTelemetryButton } from './SystemTelemetryDock';
 
 interface TopBarProps {
   activePage: PageId;
@@ -26,6 +28,7 @@ interface TopBarProps {
   accent: AccentId;
   uiMode: UiMode;
   apiOnline: boolean;
+  telemetry?: SystemTelemetryResponse | null;
   rightPanelVisible?: boolean;
   rightPanelHasActivity?: boolean;
   leftSidebarCollapsed?: boolean;
@@ -68,6 +71,7 @@ export function TopBar({
   accent,
   uiMode,
   apiOnline,
+  telemetry = null,
   rightPanelVisible = false,
   rightPanelHasActivity = false,
   leftSidebarCollapsed = false,
@@ -339,8 +343,12 @@ export function TopBar({
           </nav>
         )}
 
-        {/* Right: Contextual Abrir preview + 1-click Escuro/Claro + Simples|Pro + Ajustes */}
+        {/* Right: Contextual telemetry pill (collapsed sidebar) + Abrir preview + 1-click Escuro/Claro + Simples|Pro + Ajustes */}
         <div className="flex items-center gap-2 shrink-0">
+          {isSimple && activePage === 'workbench' && leftSidebarCollapsed && onToggleDesktopLeft && (
+            <TopBarTelemetryButton telemetry={telemetry} onClick={onToggleDesktopLeft} />
+          )}
+
           {isSimple && activePage === 'workbench' && onToggleDesktopRight && (
             <button
               type="button"

@@ -8,9 +8,11 @@ import {
   type EngineId,
   type LiveRenderPayload,
   type PageId,
+  type QuotaLimitsSetting,
   type RigSettings,
   type SettingsPatch,
   type SystemStatusResponse,
+  type SystemTelemetryResponse,
   type ThemeId,
   type TokenEconomyMode,
   type UiMode,
@@ -27,6 +29,7 @@ export function App() {
   const [activePage, setActivePage] = useState<PageId>('workbench');
   const [settings, setSettings] = useState<RigSettings | null>(null);
   const [systemStatus, setSystemStatus] = useState<SystemStatusResponse | null>(null);
+  const [telemetry, setTelemetry] = useState<SystemTelemetryResponse | null>(null);
   const [apiOnline, setApiOnline] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -64,6 +67,21 @@ export function App() {
       setApiOnline(false);
     }
   }, []);
+
+  const refreshTelemetry = useCallback(async () => {
+    try {
+      const data = await rigApi.systemTelemetry();
+      setTelemetry(data);
+    } catch {
+      // Ignore transient telemetry fetch failure
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshTelemetry();
+    const timer = setInterval(() => void refreshTelemetry(), 15_000);
+    return () => clearInterval(timer);
+  }, [refreshTelemetry, refreshTick]);
 
   useEffect(() => {
     let cancelled = false;
@@ -266,6 +284,38 @@ export function App() {
   const rightPanelVisible =
     uiMode === 'pro' ? true : (manualRightPanel ?? rightPanelHasActivity);
 
+  async function handleUpdateQuotaPreset(preset: QuotaLimitsSetting) {
+    try {
+      await patchSettings({ quota_limits: preset });
+      await refreshTelemetry();
+      pushToast(`Limite de IA ajustado: ${preset.planLabel}.`, 'success');
+    } catch (err) {
+      pushToast(
+        err instanceof Error ? err.message : 'Erro ao atualizar limite de IA.',
+        'error'
+      );
+    }
+  }
+
+  async function handleCleanTemp() {
+    try {
+      const res = await rigApi.cleanTempStorage();
+      await refreshTelemetry();
+      const mb = (res.freedBytes / 1_048_576).toFixed(1).replace('.', ',');
+      pushToast(
+        res.removedCount > 0
+          ? `Limpeza concluída: ${mb} MB liberados (${res.removedCount} itens).`
+          : 'Nenhum arquivo temporário para limpar.',
+        'success'
+      );
+    } catch (err) {
+      pushToast(
+        err instanceof Error ? err.message : 'Erro ao limpar arquivos temporários.',
+        'error'
+      );
+    }
+  }
+
   return (
     <div className="h-screen flex flex-col overflow-hidden bg-base text-main">
       <TopBar
@@ -275,6 +325,7 @@ export function App() {
         accent={settings.accent}
         uiMode={uiMode}
         apiOnline={apiOnline}
+        telemetry={telemetry}
         rightPanelVisible={rightPanelVisible}
         rightPanelHasActivity={rightPanelHasActivity}
         leftSidebarCollapsed={leftSidebarCollapsed}
@@ -313,6 +364,9 @@ export function App() {
             refreshTick={refreshTick}
             agentStream={agentStream}
             liveRender={liveRender}
+            telemetry={telemetry}
+            onUpdateQuotaPreset={handleUpdateQuotaPreset}
+            onCleanTemp={handleCleanTemp}
             leftDrawerOpen={leftDrawerOpen}
             rightDrawerOpen={rightDrawerOpen}
             leftSidebarCollapsed={leftSidebarCollapsed}
